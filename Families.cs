@@ -3,16 +3,17 @@ using System.Text.RegularExpressions;
 
 namespace Mousey;
 
-enum Kind { Keyboard, Mouse, Headset, Other }
+enum Kind { Keyboard, Mouse, Headset, Gamepad, Other }
 
-/// <summary>一次成功读数。Charging 为 null 表示设备没说清楚。</summary>
-readonly record struct Reading(int Percent, bool? Charging);
+/// <summary>一次成功读数。Charging 为 null 表示设备没说清楚；Level 是只报档位的设备的档位名。</summary>
+readonly record struct Reading(int Percent, bool? Charging, string? Level = null);
 
 /// <summary>某个接收器下面答了话的一台设备。Slot 区分同一接收器上的多台。</summary>
 record Found(int Slot, string Name, Kind Kind, Reading Reading);
 
-/// <summary>一族共用同一套电量协议的设备。Match 只看通道特征；对不上就一个字节都不发。</summary>
-record Family(string Name, Func<HidCollection, bool> Match, Func<IReadOnlyList<HidCollection>, Task<List<Found>>> Read);
+/// <summary>一族共用同一套电量协议的设备。Match 只看通道特征；对不上就一个字节都不发。
+/// PerDevice = 没有共用的接收器，每个通道就是一台设备，拔掉就没了。</summary>
+record Family(string Name, Func<HidCollection, bool> Match, Func<IReadOnlyList<HidCollection>, Task<List<Found>>> Read, bool PerDevice = false);
 
 /// <summary>协议事实来源见 README。所有请求都是只读查询，回包过不了校验就当没读到。</summary>
 static class Families
@@ -23,6 +24,8 @@ static class Families
         new("BY", c => c is { UsagePage: 0xFF02, Usage: 2, InputLength: 20, OutputLength: 20 }, c => Single(c, Kind.Keyboard, ReadBy)),
         new("罗技 HID++", Hidpp.Match, Hidpp.Read),
         new("雷蛇", c => c is { Vid: 0x1532, FeatureLength: 91 }, ReadRazer),
+        new("索尼手柄", Gamepad.IsSony, Gamepad.ReadSony, true),
+        new("任天堂手柄", Gamepad.IsNintendo, Gamepad.ReadNintendo, true),
     ];
 
     // ---- 一个接收器一台设备、走输入输出报告的 ----
@@ -146,6 +149,7 @@ static class Families
     internal static Kind GuessKind(string product, Kind usual) =>
         Regex.IsMatch(product, "keyboard|键盘|BlackWidow|DeathStalker|Huntsman|Pro Type|Joro", RegexOptions.IgnoreCase) ? Kind.Keyboard
         : Regex.IsMatch(product, "headset|headphone|耳机|BlackShark|Barracuda|Kraken|Nari|Hammerhead", RegexOptions.IgnoreCase) ? Kind.Headset
+        : Regex.IsMatch(product, "gamepad|controller|joy-?con|dualsense|dualshock|手柄", RegexOptions.IgnoreCase) ? Kind.Gamepad
         : Regex.IsMatch(product, "mouse|鼠标", RegexOptions.IgnoreCase) ? Kind.Mouse : usual;
 
     /// <summary>接收器报的名字去掉「2.4G Dongle」这类词；去完没剩什么就用类别名。</summary>
@@ -154,6 +158,6 @@ static class Families
         string name = Regex.Replace(product, @"\b(2\.4\s*G(Hz)?|wireless|dongle|receiver|usb|\d+K)\b", " ", RegexOptions.IgnoreCase);
         name = Regex.Replace(name, @"\s+", " ").Trim(' ', '-', '_');
         return name.Length > 1 && !Regex.IsMatch(name, "^(gaming )?(mouse|keyboard|device)$", RegexOptions.IgnoreCase) ? name
-            : kind switch { Kind.Keyboard => "无线键盘", Kind.Mouse => "无线鼠标", Kind.Headset => "无线耳机", _ => "无线设备" };
+            : kind switch { Kind.Keyboard => "无线键盘", Kind.Mouse => "无线鼠标", Kind.Headset => "无线耳机", Kind.Gamepad => "无线手柄", _ => "无线设备" };
     }
 }

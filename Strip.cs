@@ -84,16 +84,17 @@ class Strip : Form
         if (hot) Win11.FillRounded(g, light ? Color.FromArgb(150, 255, 255, 255) : Color.FromArgb(28, 255, 255, 255), new RectangleF(0, 4 * scale, image.Width - 1, image.Height - 8 * scale), 4 * scale);
         using var icons = new Font("Segoe Fluent Icons", 14 * scale, GraphicsUnit.Pixel);
         using var digits = new Font("Segoe UI Variable Text", 13 * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var words = new Font("Microsoft YaHei UI", 12 * scale, FontStyle.Regular, GraphicsUnit.Pixel);
         using var format = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
         float x = 6 * scale, middle = image.Height / 2f;
         foreach (var item in items)
         {
             using var brush = new SolidBrush(ColorOf(item, light));
-            string glyph = Glyph(item.Kind), text = item.Percent.ToString();
-            float glyphWidth = g.MeasureString(glyph, icons, 1000, format).Width + 4 * scale, textWidth = g.MeasureString(text, digits, 1000, format).Width;
+            string glyph = Glyph(item.Kind), text = item.Text;
+            float glyphWidth = g.MeasureString(glyph, icons, 1000, format).Width + 4 * scale, textWidth = g.MeasureString(text, item.Level is null ? digits : words, 1000, format).Width;
             if (IsLow(item)) Win11.FillRounded(g, LowBack(item), new RectangleF(x - 5 * scale, middle - 11 * scale, glyphWidth + textWidth + 10 * scale, 22 * scale), 4 * scale);
             g.DrawString(glyph, icons, brush, x, middle + scale, format);
-            g.DrawString(text, digits, brush, x + glyphWidth, middle, format);
+            g.DrawString(text, item.Level is null ? digits : words, brush, x + glyphWidth, middle, format);
             x += glyphWidth + textWidth;
             if (item.Charging)
             {
@@ -107,7 +108,7 @@ class Strip : Form
         return (int)Math.Ceiling(x - 6 * scale);
     }
 
-    static string Glyph(Kind kind) => kind switch { Kind.Keyboard => "\uE765", Kind.Mouse => "\uE962", Kind.Headset => "\uE7F6", _ => "\uE772" };
+    static string Glyph(Kind kind) => kind switch { Kind.Keyboard => "\uE765", Kind.Mouse => "\uE962", Kind.Headset => "\uE7F6", Kind.Gamepad => "\uE7FC", _ => "\uE772" };
 
     // 任务栏底色跟着壁纸和主题色变，彩色的字很容易糊，所以字只用黑白：充电加闪电，低电量垫红底
     public static bool IsLow(Item item) => item.Percent <= App.LowPercent && !item.Charging;

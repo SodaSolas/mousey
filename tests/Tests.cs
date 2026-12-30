@@ -8,6 +8,7 @@ class FakeDevice(Func<byte[], IEnumerable<byte[]>> answer) : Stream
 {
     readonly Channel<byte[]> replies = Channel.CreateUnbounded<byte[]>();
     public readonly List<byte[]> Sent = [];
+    public void Push(byte[] report) => replies.Writer.TryWrite(report);
     public FakeDevice? ErrorsTo; // 罗技接收器把错误从短通道回来
 
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken token = default)
@@ -287,5 +288,134 @@ public class MonitorTests
         devices[(1, 2)] = [Mouse(50, slot: 1)];
         devices[(9, 2)] = [];
         Assert.Equal([30, 40, 50], (await m.Refresh(true, start.AddMinutes(1))).Select(i => i.Percent).Order());
+    }
+}
+
+public class GamepadTests
+{
+    static byte[] Report(int length, params (int At, byte Value)[] bytes)
+    {
+        var r = new byte[length];
+        foreach (var (at, value) in bytes) r[at] = value;
+        return r;
+    }
+
+    static HidCollection Pad(ushort vid, ushort pid, bool bluetooth, string id = "1") =>
+        new(bluetooth ? $@"\\?\hid#{{00001124}}_vid&0002{vid:x4}_pid&{pid:x4}#{id}" : $@"\\?\hid#vid_{vid:x4}&pid_{pid:x4}#{id}", vid, pid, 1, 5, 64, 49, 0, "");
+
+    [Theory]
+    [InlineData(false, 0x07, 75, false)]
+    [InlineData(true, 0x07, 75, false)]
+    [InlineData(true, 0x13, 35, true)]
+    [InlineData(false, 0x0A, 100, false)]
+    [InlineData(false, 0x28, 100, true)]   // 充满
+    [InlineData(false, 0xF5, null, null)]  // 充电出错，电量不可信
+    public void 读DualSense(bool bluetooth, byte status, int? percent, bool? charging)
+    {
+        var report = bluetooth ? Report(78, (0, 0x31), (54, status)) : Report(64, (0, 1), (53, status));
+        Assert.Equal(percent is { } p ? new Reading(p, charging) : null, Gamepad.ParseSony(report, 0x0CE6, bluetooth));
+    }
+
+    [Theory]
+    [InlineData(false, 0x05, 55, false)]
+    [InlineData(true, 0x05, 55, false)]
+    [InlineData(false, 0x15, 55, true)]
+    [InlineData(true, 0x1B, 100, true)]
+    [InlineData(false, 0x1E, null, null)]
+    public void 读DualShock4(bool bluetooth, byte status, int? percent, bool? charging)
+    {
+        var report = bluetooth ? Report(547, (0, 0x11), (1, 0xC0), (32, status)) : Report(64, (0, 1), (30, status));
+        Assert.Equal(percent is { } p ? new Reading(p, charging) : null, Gamepad.ParseSony(report, 0x09CC, bluetooth));
+    }
+
+    [Fact]
+    public void 索尼的精简报告和没连手柄的接收器都不算()
+    {
+        Assert.Null(Gamepad.ParseSony(Report(78, (0, 1), (54, 5)), 0x0CE6, true));
+        Assert.Null(Gamepad.ParseSony(Report(547, (0, 1), (32, 5)), 0x09CC, true));
+        Assert.Null(Gamepad.ParseSony(Report(10, (0, 1)), 0x0CE6, true));
+        Assert.Null(Gamepad.ParseSony(Report(64, (0, 1), (30, 5), (31, 4)), 0x0BA0, false));
+    }
+
+    [Theory]
+    [InlineData(0x80, "满", false)]
+    [InlineData(0x70, "高", true)]
+    [InlineData(0x40, "中", false)]
+    [InlineData(0x21, "低", false)]
+    [InlineData(0x00, "空", false)]
+    [InlineData(0xE0, null, null)]
+    public void 任天堂只有档位(byte battery, string? level, bool? charging)
+    {
+        var reading = Gamepad.ParseNintendo(Report(49, (0, 0x30), (2, battery)));
+        Assert.Equal((level, charging), (reading?.Level, reading?.Charging));
+        Assert.Null(Gamepad.ParseNintendo(Report(49, (0, 0x3F), (2, battery))));
+    }
+
+    [Fact]
+    public async Task 任天堂已经在发就只听()
+    {
+        var d = new FakeDevice(_ => []);
+        d.Push(Report(49, (0, 0x30), (2, 0x60)));
+        Assert.Equal("高", (await Gamepad.NintendoExchange(d, Pad(0x057E, 0x2009, true)))?.Level);
+        Assert.Empty(d.Sent);
+    }
+
+    [Fact]
+    public async Task 任天堂没在发时蓝牙查一次而USB只听()
+    {
+        IEnumerable<byte[]> Answer(byte[] r) => r[0] == 1 && r[10] == 2 ? [Report(49, (0, 0x21), (2, 0x40))] : [];
+        var bluetooth = new FakeDevice(Answer);
+        Assert.Equal("中", (await Gamepad.NintendoExchange(bluetooth, Pad(0x057E, 0x2009, true)))?.Level);
+        Assert.Equal(49, Assert.Single(bluetooth.Sent).Length);
+        var usb = new FakeDevice(Answer);
+        Assert.Null(await Gamepad.NintendoExchange(usb, Pad(0x057E, 0x2009, false)));
+        Assert.Empty(usb.Sent);
+    }
+
+    [Theory]
+    [InlineData(1, 3, null)]     // 有线
+    [InlineData(0xFF, 0, null)]  // 刚连上还不知道
+    [InlineData(2, 3, "高")]
+    [InlineData(3, 0, "空")]
+    public void XInput只认带电池的(byte type, byte level, string? shown) =>
+        Assert.Equal(shown, Gamepad.Describe(0, type, level, 0x045E)?.Level);
+
+    [Fact]
+    public void XInput按厂商和插槽起名()
+    {
+        Assert.Equal("Xbox 手柄", Gamepad.Describe(0, 2, 3, 0x045E)!.Name);
+        Assert.Equal("北通手柄 2", Gamepad.Describe(1, 3, 3, 0x20BC)!.Name);
+    }
+
+    [Theory]
+    [InlineData("Xbox Wireless Controller", nameof(Kind.Gamepad))]
+    [InlineData("BETOP Gamepad", nameof(Kind.Gamepad))]
+    [InlineData("ROG Keyboard", nameof(Kind.Keyboard))]
+    [InlineData("MX Master 3", nameof(Kind.Other))]
+    public void 蓝牙按名字分类(string name, string kind) => Assert.Equal(kind, Families.GuessKind(name, Kind.Other).ToString());
+
+    // 通道 → 当前读数
+    static Monitor Several(Dictionary<HidCollection, Reading?> pads) => new(() => [.. pads.Keys], () => [],
+        [new("手柄", _ => true, c => Task.FromResult<List<Found>>(pads[c[0]] is { } r ? [new(0, "手柄", Kind.Gamepad, r)] : []), true)]);
+
+    [Fact]
+    public async Task 两个同款手柄各算各的断开就消失()
+    {
+        var (a, b) = (Pad(0x054C, 0x0CE6, true, "a"), Pad(0x054C, 0x0CE6, true, "b"));
+        var pads = new Dictionary<HidCollection, Reading?> { [a] = new(45, false), [b] = new(75, false) };
+        var m = Several(pads);
+        Assert.Equal([45, 75], (await m.Refresh(true, DateTime.Now)).Select(i => i.Percent).Order());
+        Assert.DoesNotContain("hid#", m.Report());
+        pads.Remove(a);
+        Assert.Equal(75, Assert.Single(await m.Refresh(true, DateTime.Now)).Percent);
+    }
+
+    [Fact]
+    public async Task 蓝牙连着又插线只显示一个()
+    {
+        var pads = new Dictionary<HidCollection, Reading?> { [Pad(0x054C, 0x09CC, true)] = new(55, true), [Pad(0x054C, 0x09CC, false)] = new(55, true) };
+        Assert.Single(await Several(pads).Refresh(true, DateTime.Now));
+        pads[Pad(0x054C, 0x09CC, true)] = new(85, false); // 没在充电，是另一个
+        Assert.Equal(2, (await Several(pads).Refresh(true, DateTime.Now)).Count);
     }
 }

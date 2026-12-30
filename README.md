@@ -1,6 +1,6 @@
 # Mousey
 
-在 Windows 任务栏托盘左边显示无线键盘、鼠标、耳机的电量。原名 TaskbarBattery。左键托盘图标或右键菜单可以立即刷新，悬停看设备名。
+在 Windows 任务栏托盘左边显示无线键盘、鼠标、耳机、手柄的电量。原名 TaskbarBattery。左键托盘图标或右键菜单可以立即刷新，悬停看设备名。
 
 ## 认得哪些设备
 
@@ -13,6 +13,18 @@
 | 罗技 HID++ | 罗技的 `FF00` / `FF43` 长短报告 | LIGHTSPEED、Unifying、Bolt 接收器和直连设备 | 只用模拟设备测过 |
 | 雷蛇 | 雷蛇的 91 字节特性报告 | 多数无线鼠标、部分键盘 | 只用模拟设备测过 |
 | 蓝牙 | 读 Windows 自己存的电量，不跟设备通信 | 系统设置里看得到电量的都行 | ROSE Ceramics U 实机读出 |
+
+手柄单独说：
+
+| 手柄 | 怎么读 | 状态 |
+|---|---|---|
+| Xbox，蓝牙 | 走上面的蓝牙那一行，有百分比 | 没有实机测过 |
+| Xbox，无线接收器 | XInput，微软只给四档，显示「高 / 中 / 低 / 空」 | 没有实机测过；用虚拟的有线手柄确认过不会误显示 |
+| 北通等国产手柄，XInput 模式 | 同上。接收器自称有线的话读不到 | 没有实机测过 |
+| Switch Pro、Joy-Con，以及切到 Switch 模式的国产手柄 | 蓝牙查一次；USB 和 2.4G 只在游戏或 Steam 正用着它时读得到。只有档位 | 只用模拟设备测过 |
+| DualSense、DualShock 4 | USB 直接读；蓝牙要等 Steam 或支持它的游戏把它切到完整模式 | DS4 的 USB 用虚拟手柄走通，其余只用模拟数据测过 |
+
+索尼手柄走蓝牙时，Mousey 自己也能切完整模式，但切完 DirectInput 游戏会收不到按键，所以没做。
 
 做不到认识所有设备：2.4G 的电量协议没有统一标准，SteelSeries、HyperX、海盗船等都是自己的一套，还没接。
 
@@ -54,4 +66,5 @@ dotnet test tests
 - BY、雷蛇的事务号、罗技的通道和摄像头禁区：[HaloBattery](https://github.com/HeyOkay/HaloBattery) `docs/protocols.md`
 - Compx：[myfinder-device-battery](https://github.com/wushuai0802/myfinder-device-battery) `engine/families/builtin/dareu_jm_24g.json`
 - 罗技 HID++ 电量功能和电压曲线：[Solaar](https://github.com/pwr-Solaar/Solaar)
+- 索尼、任天堂手柄的报告格式：Linux 内核 `hid-playstation.c`、`hid-nintendo.c`，[SDL](https://github.com/libsdl-org/SDL)
 - 雷蛇报告格式：[OpenRazer](https://github.com/openrazer/openrazer)

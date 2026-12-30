@@ -9,6 +9,7 @@ record HidCollection(string Path, ushort Vid, ushort Pid, ushort UsagePage, usho
 {
     /// <summary>同一个接口下的集合这一段相同，用来配对罗技的长短报告通道。</summary>
     public string Interface => Path.IndexOf("&col", StringComparison.OrdinalIgnoreCase) is > 0 and var i ? Path[..i] : Path;
+    public bool Bluetooth => Hid.IsBluetooth(Path);
     public string Shape => $"{UsagePage:X4}:{Usage:X4}[{InputLength}/{OutputLength}/{FeatureLength}]";
 }
 
@@ -16,11 +17,22 @@ static class Hid
 {
     static readonly ConcurrentDictionary<string, HidCollection?> known = new();
 
-    /// <summary>所有 USB / 2.4G 的 HID 集合。蓝牙的不要，电量由 Windows 给。</summary>
+    internal static bool IsBluetooth(string path) => path.StartsWith(@"\\?\hid#{", StringComparison.OrdinalIgnoreCase);
+
+    // 索尼和任天堂的手柄走蓝牙时 Windows 不给电量，得自己读
+    static bool Wanted(string path) => !IsBluetooth(path) || path.Contains("054c_pid&", StringComparison.OrdinalIgnoreCase) || path.Contains("057e_pid&", StringComparison.OrdinalIgnoreCase);
+
+    public static bool OnBluetooth(ushort vid, ushort pid)
+    {
+        HidD_GetHidGuid(out var guid);
+        return Interfaces(guid).Any(p => IsBluetooth(p) && p.Contains($"{vid:x4}_pid&{pid:x4}", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>所有 USB / 2.4G 的 HID 集合。蓝牙的只要上面那两家，其余的电量由 Windows 给。</summary>
     public static List<HidCollection> All()
     {
         HidD_GetHidGuid(out var guid);
-        var paths = Interfaces(guid).Where(p => !p.StartsWith(@"\\?\hid#{", StringComparison.OrdinalIgnoreCase)).ToHashSet();
+        var paths = Interfaces(guid).Where(Wanted).ToHashSet();
         foreach (var gone in known.Keys.Where(p => !paths.Contains(p))) known.TryRemove(gone, out _);
         return paths.Select(p => known.GetOrAdd(p, Describe)).OfType<HidCollection>().ToList();
     }
@@ -34,7 +46,7 @@ static class Hid
         {
             if (HidP_GetCaps(data, out var caps) != 0x00110000) return null;
             var name = new char[127];
-            string product = HidD_GetProductString(handle, name, 254) ? new string(name).Split('\0')[0].Trim() : "";
+            string product = !IsBluetooth(path) && HidD_GetProductString(handle, name, 254) ? new string(name).Split('\0')[0].Trim() : "";
             return new(path, id.Vid, id.Pid, caps.UsagePage, caps.Usage, caps.InputReportByteLength, caps.OutputReportByteLength, caps.FeatureReportByteLength, product);
         }
         finally { HidD_FreePreparsedData(data); }
@@ -51,17 +63,21 @@ static class Hid
     }
 
     /// <summary>写一条输出报告，在限定时间内等到第一条能被 parse 认出的输入报告。</summary>
-    public static async Task<T?> Ask<T>(Stream device, byte[] request, int timeoutMs, Func<byte[], T?> parse) where T : struct
+    public static Task<T?> Ask<T>(Stream device, byte[] request, int timeoutMs, Func<byte[], T?> parse) where T : struct =>
+        Exchange(device, request, request.Length, timeoutMs, b => b.Length == request.Length ? parse(b) : null);
+
+    /// <summary>同上，但收发长度可以不同；request 为 null 时只听不写。</summary>
+    public static async Task<T?> Exchange<T>(Stream device, byte[]? request, int replyLength, int timeoutMs, Func<byte[], T?> parse) where T : struct
     {
         using var cts = new CancellationTokenSource(timeoutMs);
         try
         {
-            await device.WriteAsync(request, cts.Token);
+            if (request is not null) await device.WriteAsync(request, cts.Token);
             while (true)
             {
-                var buffer = new byte[request.Length];
+                var buffer = new byte[replyLength];
                 int read = await device.ReadAsync(buffer, cts.Token);
-                if (read == buffer.Length && parse(buffer) is { } value) return value;
+                if (read > 0 && parse(buffer[..read]) is { } value) return value;
             }
         }
         catch (OperationCanceledException) { return null; }

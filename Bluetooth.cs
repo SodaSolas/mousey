@@ -5,7 +5,7 @@ namespace Mousey;
 /// <summary>读 Windows 自己存的蓝牙设备电量，不跟设备通信。只返回已连接的设备。</summary>
 static class Bluetooth
 {
-    public record Device(string Id, string Name, Kind Kind, int Percent, bool Connected);
+    public record Device(string Id, string Name, Kind Kind, int Percent, bool Connected, string? Level = null, string Via = "蓝牙");
 
     static readonly PropertyKey Battery = new("104EA319-6EE2-4701-BD47-8DDBF425BBE5", 2);
     static readonly PropertyKey IsConnected = new("83DA6326-97A6-4088-9453-A1923F573B29", 15);
@@ -29,7 +29,7 @@ static class Bluetooth
             bool connected = group.Any(n => Get(n.Node, IsConnected) is { Length: 1 } c && c[0] != 0);
             string name = Get(root.Node, FriendlyName) is { } text ? System.Text.Encoding.Unicode.GetString(text).TrimEnd('\0') : "蓝牙设备";
             bool handsFree = group.Any(n => n.Id.Contains("0000111E", StringComparison.OrdinalIgnoreCase));
-            result.Add(new(group.Key.ToString(), name, handsFree ? Kind.Headset : Kind.Other, level.Data[0], connected));
+            result.Add(new(group.Key.ToString(), name, handsFree ? Kind.Headset : Families.GuessKind(name, Kind.Other), level.Data[0], connected));
         }
         return result;
     }

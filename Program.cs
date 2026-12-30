@@ -6,7 +6,7 @@ static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args is ["--probe", var file]) { var m = new Monitor(Hid.All, Bluetooth.All, Families.All); m.Refresh(true, DateTime.Now).GetAwaiter().GetResult(); File.WriteAllText(file, m.Report()); return; }
+        if (args is ["--probe", var file]) { var m = App.NewMonitor(); m.Refresh(true, DateTime.Now).GetAwaiter().GetResult(); File.WriteAllText(file, m.Report()); return; }
         if (args is ["--render", var png]) { Render(png); return; }
         if (args is ["--update"])
         {
@@ -23,9 +23,9 @@ static class Program
     /// <summary>把任务栏条的几种状态画成图，改样式时不用真等到没电。</summary>
     static void Render(string png)
     {
-        Item I(Kind k, int p, bool c = false, bool a = true) => new("", "", k, p, c, a, DateTime.Now);
+        Item I(Kind k, int p, bool c = false, bool a = true, string? level = null) => new("", "", k, p, c, a, DateTime.Now, level);
         using var strip = new Strip();
-        strip.SetItems([I(Kind.Keyboard, 100), I(Kind.Mouse, 55), I(Kind.Headset, 80, true), I(Kind.Mouse, 12), I(Kind.Keyboard, 64, false, false), I(Kind.Other, 40)], "");
+        strip.SetItems([I(Kind.Keyboard, 100), I(Kind.Mouse, 55), I(Kind.Headset, 80, true), I(Kind.Mouse, 12), I(Kind.Keyboard, 64, false, false), I(Kind.Gamepad, 85, true), I(Kind.Gamepad, 75, level: "高"), I(Kind.Gamepad, 5, level: "空"), I(Kind.Other, 40)], "");
         strip.Hide();
         using var dark = strip.Render(2, 96, false);
         using var light = strip.Render(2, 96, true);

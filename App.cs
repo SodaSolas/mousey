@@ -10,7 +10,8 @@ class App : ApplicationContext
     public const int LowPercent = 20;
     const string RunKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Mousey";
 
-    readonly Monitor monitor = new(Hid.All, Bluetooth.All, Families.All);
+    public static Monitor NewMonitor() => new(Hid.All, () => { var known = Bluetooth.All(); return [.. known, .. Gamepad.XInput(known)]; }, Families.All);
+    readonly Monitor monitor = NewMonitor();
     readonly NotifyIcon tray = new() { Text = "设备电量", Visible = true };
     readonly Win11Menu menu = new();
     readonly System.Windows.Forms.Timer place = new() { Interval = 2000 }, poll = new() { Interval = 60_000 }, settle = new() { Interval = 2000 }, daily = new() { Interval = 60_000 };
@@ -76,7 +77,7 @@ class App : ApplicationContext
         if (old is not null) { DestroyIcon(old.Handle); old.Dispose(); }
     }
 
-    static string Describe(Item i) => $"{i.Name}\n" + $"{i.Percent}%" + (i.Charging ? "，充电中" : i.Awake ? "" : $"，休眠（{i.ReadAt:HH:mm} 的读数）");
+    static string Describe(Item i) => $"{i.Name}\n{i.Full}" + (i.Charging ? "，充电中" : i.Awake ? "" : $"，休眠（{i.ReadAt:HH:mm} 的读数）");
 
     // 托盘图标只画最低的那个数，任务栏条被挡住时也看得到
     Icon TrayIcon()
@@ -87,7 +88,7 @@ class App : ApplicationContext
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         bool light = Win11.Light;
         var lowest = items.MinBy(i => i.Percent);
-        string text = lowest?.Percent.ToString() ?? "–";
+        string text = lowest?.Text ?? "–";
         using var font = new Font("Segoe UI", size * (text.Length > 2 ? 0.56f : 0.8f), FontStyle.Bold, GraphicsUnit.Pixel);
         using var brush = new SolidBrush(lowest is null ? Color.Gray : Strip.ColorOf(lowest, light));
         using var format = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip };
@@ -103,7 +104,7 @@ class App : ApplicationContext
         {
             if (i.Charging || i.Percent > LowPercent + 5) warned.Remove(i.Id);
             else if (i is { Awake: true, Percent: <= LowPercent } && warned.Add(i.Id))
-                tray.ShowBalloonTip(5000, "该充电了", $"{i.Name} 还剩 {i.Percent}%", ToolTipIcon.None);
+                tray.ShowBalloonTip(5000, "该充电了", i.Level is null ? $"{i.Name} 还剩 {i.Percent}%" : $"{i.Name} 快没电了", ToolTipIcon.None);
         }
     }
 
