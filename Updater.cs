@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
-using System.Text.Json;
 
 namespace TaskbarBattery;
 
@@ -11,7 +10,7 @@ static class Updater
 {
     public record Update(Version Version, string Url);
 
-    const string Latest = "https://api.github.com/repos/SodaSolas/taskbar-battery/releases/latest";
+    const string Releases = "https://github.com/SodaSolas/taskbar-battery/releases";
     static readonly string Exe = Environment.ProcessPath!;
     static readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(5), DefaultRequestHeaders = { { "User-Agent", "TaskbarBattery" } } };
 
@@ -24,12 +23,13 @@ static class Updater
     /// <summary>有新版返回新版，已是最新返回 null，联网失败抛异常。</summary>
     public static async Task<Update?> Check()
     {
-        using var json = JsonDocument.Parse(await http.GetStringAsync(Latest));
-        if (!Version.TryParse(json.RootElement.GetProperty("tag_name").GetString()!.TrimStart('v'), out var latest)) return null;
-        if (latest <= new Version(Current.Major, Current.Minor, Current.Build)) return null;
-        foreach (var a in json.RootElement.GetProperty("assets").EnumerateArray())
-            if (a.GetProperty("name").GetString() == asset) return new(latest, a.GetProperty("browser_download_url").GetString()!);
-        return null;
+        // 不用 api.github.com：匿名接口按出口 IP 每小时 60 次，公司网络共用出口，很容易被别人用光。
+        // releases/latest 会跳到 releases/tag/vX，看跳转地址就知道最新版本，不限次
+        using var noRedirect = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+        using var reply = await noRedirect.GetAsync(Releases + "/latest", HttpCompletionOption.ResponseHeadersRead);
+        string tag = reply.Headers.Location?.Segments[^1] ?? throw new HttpRequestException($"GitHub 没有给出最新版本（{(int)reply.StatusCode}）");
+        if (!Version.TryParse(tag.TrimStart('v'), out var latest)) throw new InvalidDataException($"看不懂的版本号 {tag}");
+        return latest > new Version(Current.Major, Current.Minor, Current.Build) ? new(latest, $"{Releases}/download/{tag}/{asset}") : null;
     }
 
     /// <summary>下载、验签、换掉自己并启动新版。返回后调用方应当退出。</summary>
