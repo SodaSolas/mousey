@@ -15,9 +15,15 @@ static class Program
         }
         if (args is ["--after", var pid]) Updater.WaitForOld(int.Parse(pid));
         using var single = new Mutex(true, "Mousey-single", out bool first);
-        if (!first) return;
+        using var hello = new EventWaitHandle(false, EventResetMode.AutoReset, "Mousey-hello");
+        if (!first)
+        {
+            // 在跑的比自己旧，就换掉它：旧版占着位置，新版会像没打开一样
+            if (Updater.StopOlder() is not { } replaced) { hello.Set(); return; } // 不旧就让它出来说一声
+            App.MoveAutoStart(replaced);
+        }
         Updater.CleanUp();
-        Application.Run(new App());
+        Application.Run(new App(hello, greet: !args.Contains(App.AutoStartArg)));
     }
 
     /// <summary>把任务栏条的几种状态画成图，改样式时不用真等到没电。</summary>

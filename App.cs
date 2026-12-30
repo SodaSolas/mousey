@@ -8,6 +8,7 @@ namespace Mousey;
 class App : ApplicationContext
 {
     public const int LowPercent = 20;
+    public const string AutoStartArg = "--autostart";
     const string RunKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Mousey";
 
     public static Monitor NewMonitor() => new(Hid.All, () => { var known = Bluetooth.All(); return [.. known, .. Gamepad.XInput(known)]; }, Families.All);
@@ -20,10 +21,13 @@ class App : ApplicationContext
     Updater.Update? update;
     Strip strip;
     List<Item> items = [];
-    bool busy;
+    bool busy, greet;
 
-    public App()
+    /// <summary>greet = 是人打开的，不是开机自己起来的，读完第一遍电量就弹卡片说明自己在哪。</summary>
+    public App(EventWaitHandle hello, bool greet)
     {
+        this.greet = greet;
+        if (AutoStart) SetAutoStart(true); // 旧版写的开机启动没带参数，补上
         var autoStart = new ToolStripMenuItem("开机启动");
         autoStart.Click += (_, _) => SetAutoStart(!AutoStart);
         menu.Items.Add("立即刷新", null, (_, _) => Refresh(true)).Tag = "\uE72C";
@@ -49,7 +53,12 @@ class App : ApplicationContext
         Refresh(true);
         place.Start();
         poll.Start();
+        var ui = SynchronizationContext.Current!;
+        ThreadPool.RegisterWaitForSingleObject(hello, (_, _) => ui.Post(_ => Greet(), null), null, Timeout.Infinite, false);
     }
+
+    // 托盘图标常被收进「^」里，没认出设备时任务栏上又什么都没有，不说一声就像没打开
+    void Greet() => strip.Greet(items.Count > 0 ? "Mousey 正在运行，电量显示在这里" : "Mousey 正在运行，但没有找到能读电量的设备\n图标在托盘里，没看到就点一下「^」\n设备开着却没认出来：右键图标，点「导出诊断」");
 
     Strip NewStrip()
     {
@@ -65,6 +74,7 @@ class App : ApplicationContext
         busy = true;
         try { items = await Task.Run(() => monitor.Refresh(force, DateTime.Now)); Show(); Warn(); }
         finally { busy = false; }
+        if (greet) { greet = false; Greet(); }
     }
 
     void Show()
@@ -147,10 +157,17 @@ class App : ApplicationContext
         }
     }
 
-    static bool AutoStart => Registry.GetValue(RunKey, RunName, null) is string s && s == $"\"{Environment.ProcessPath}\"";
+    static bool AutoStart => Registry.GetValue(RunKey, RunName, null) is string s && s.StartsWith($"\"{Environment.ProcessPath}\"", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>开机启动还指着刚换掉的旧程序的话，改成指自己，不然下次开机起来的又是旧版。</summary>
+    public static void MoveAutoStart(string old)
+    {
+        if (Registry.GetValue(RunKey, RunName, null) is string s && s.StartsWith($"\"{old}\"", StringComparison.OrdinalIgnoreCase)) SetAutoStart(true);
+    }
+
     static void SetAutoStart(bool on)
     {
-        if (on) Registry.SetValue(RunKey, RunName, $"\"{Environment.ProcessPath}\"");
+        if (on) Registry.SetValue(RunKey, RunName, $"\"{Environment.ProcessPath}\" {AutoStartArg}");
         else { using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true); key?.DeleteValue(RunName, false); }
     }
 

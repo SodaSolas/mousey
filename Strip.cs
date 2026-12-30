@@ -9,7 +9,8 @@ class Strip : Form
 {
     const int WmDeviceChange = 0x219, WmMouseActivate = 0x21;
     readonly nint taskbar = FindWindowW("Shell_TrayWnd", null);
-    readonly Flyout tip = new();
+    readonly Flyout tip = new(), hello = new();
+    readonly System.Windows.Forms.Timer farewell = new() { Interval = 10_000 };
     string tooltip = "";
     bool hot;
     IReadOnlyList<Item> items = [];
@@ -22,6 +23,7 @@ class Strip : Form
         ShowInTaskbar = true; // 设成 false 的话 WinForms 会另塞一个隐藏窗口当归属窗口；0x80 样式已经保证不出任务栏按钮
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
+        farewell.Tick += (_, _) => { farewell.Stop(); hello.Hide(); };
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -173,7 +175,18 @@ class Strip : Form
     }
 
     // 位置用 drawn 里的：UpdateLayeredWindow 移动窗口不会更新 WinForms 的 Bounds
-    void ShowTip() { if (drawn is { } d) tip.Popup(tooltip, d.Bounds, GetDpiForWindow(taskbar) / 96f); }
+    void ShowTip() { hello.Hide(); if (drawn is { } d) tip.Popup(tooltip, d.Bounds, GetDpiForWindow(taskbar) / 96f); }
+
+    /// <summary>在自己这条旁边弹十秒卡片；这条没显示就弹在托盘旁边。不用系统通知，勿扰模式会把它吞掉。</summary>
+    public void Greet(string text)
+    {
+        if (IsDisposed || taskbar == 0 || !GetWindowRect(taskbar, out var r)) return;
+        if (FindWindowExW(taskbar, 0, "TrayNotifyWnd", null) is not 0 and var tray && GetWindowRect(tray, out var t)) r = t;
+        hello.Popup(text, Visible && drawn is { } d ? d.Bounds : Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom), GetDpiForWindow(taskbar) / 96f);
+        farewell.Stop();
+        farewell.Start();
+    }
+
     void SetHot(bool value) { hot = value; if (Visible) Place(); }
 
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetHot(true); }
@@ -188,7 +201,7 @@ class Strip : Form
         base.WndProc(ref m);
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) tip.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { tip.Dispose(); hello.Dispose(); farewell.Dispose(); } base.Dispose(disposing); }
 
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct Blend { public byte Op, Flags, Alpha, Format; }

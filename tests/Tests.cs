@@ -116,6 +116,66 @@ public class EvisionTests
     }
 }
 
+public class AtkKeyboardTests
+{
+    static byte[] Frame(string head) { var b = new byte[64]; Convert.FromHexString(head).CopyTo(b, 0); return b; }
+
+    // 公开资料里 V75X 插线（320F:5055）和接收器的实录
+    [Theory]
+    [InlineData("0401011A000000005B01", 91, true)]
+    [InlineData("04017B1A000000003C02", 60, true)]
+    [InlineData("04017C1A000000003E00", 62, false)]
+    public async Task 实录帧(string head, int percent, bool charging)
+    {
+        var d = new FakeDevice(r => [r, Frame(head)]);
+        Assert.Equal(new Reading(percent, charging), await Families.ReadEvision(d, atk: true));
+        Assert.Equal("0401001A00", Convert.ToHexString(Assert.Single(d.Sent)[..5]));
+    }
+
+    [Fact]
+    public async Task 不答ATK的问法就换VGN的()
+    {
+        var d = new FakeDevice(r => r[1] == 1 ? [Frame("040100FF")] : [Frame("0400001A060000004800")]);
+        Assert.Equal(new Reading(72, false), await Families.ReadEvision(d, atk: true));
+        Assert.Equal(["0401001A00", "0400001A06"], d.Sent.Select(s => Convert.ToHexString(s[..5])));
+    }
+}
+
+public class GameSirTests
+{
+    static byte[] State(byte charging, byte percent, byte id = 0x12) { var b = new byte[64]; (b[0], b[1], b[35], b[36]) = (id, 1, charging, percent); return b; }
+
+    [Theory]
+    [InlineData(0, 85, false)]
+    [InlineData(1, 96, true)]
+    public async Task 跳过按键和全零帧(byte charging, byte percent, bool expected)
+    {
+        var d = new FakeDevice(_ => [State(1, 50, 0x10), State(0, 0), State(charging, percent)]);
+        Assert.Equal(new Reading(percent, expected), await Families.ReadGameSir(d));
+        Assert.Equal([0x0F, 0x0B, 0, 0], Assert.Single(d.Sent)[..4]);
+    }
+
+    [Theory]
+    [InlineData(0x100B, "", true)]
+    [InlineData(0x10C6, "", true)]
+    [InlineData(0x0575, "GameSir-Cyclone 2", true)]
+    [InlineData(0x0575, "Gamepad", false)] // 没连上手柄的接收器
+    [InlineData(0x1053, "", false)]
+    public void 只认有依据的型号(int pid, string product, bool known) =>
+        Assert.Equal(known ? "盖世小鸡" : null, Families.All.SingleOrDefault(f => f.Match(new("", 0x3537, (ushort)pid, 0xFFF0, 0x40, 64, 64, 0, product)))?.Name);
+}
+
+public class ReplaceTests
+{
+    [Theory]
+    [InlineData("Mousey", "1.2.0.0", true)]
+    [InlineData("Mousey", "1.5.0.0", false)]
+    [InlineData("Mousey", "1.6.0.0", false)]
+    [InlineData("Other", "1.0.0.0", false)]
+    [InlineData("Mousey", null, false)]
+    public void 只换掉比自己旧的(string product, string? version, bool older) => Assert.Equal(older, Updater.Older(product, version, new(1, 5, 0, 0)));
+}
+
 public class BetopTests
 {
     // 公开资料里 KP70C2 的实录，没在充电

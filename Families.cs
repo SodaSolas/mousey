@@ -24,10 +24,11 @@ static class Families
         new("BY", c => c is { UsagePage: 0xFF02, Usage: 2, InputLength: 20, OutputLength: 20 }, c => Single(c, Kind.Keyboard, ReadBy)),
         new("罗技 HID++", Hidpp.Match, Hidpp.Read),
         new("雷蛇", c => c is { Vid: 0x1532, FeatureLength: 91 }, ReadRazer),
-        new("Evision", c => c is { UsagePage: 0xFF1C, Usage: 0x92, InputLength: 64, OutputLength: 64 }, c => Single(c, Kind.Keyboard, ReadEvision)),
+        new("Evision", c => c is { UsagePage: 0xFF1C, Usage: 0x92, InputLength: 64, OutputLength: 64 }, c => Single(c, Kind.Keyboard, d => ReadEvision(d, c[0].Vid == 0x320F))),
         new("LAMZU", c => c is { Vid: 0x37B0 or 0x373E, UsagePage: 0xFFFF, Usage: 0, FeatureLength: 65 }, ReadLamzu),
         // 只认 20BC。手柄一关机，接收器就换成 20DD 报到，通道一模一样，但那也是它刷固件用的身份，绝不能写
         new("北通", c => c is { Vid: 0x20BC, Pid: >= 0x518A and <= 0x518D, UsagePage: 0x00FF, Usage: 3, InputLength: 64, OutputLength: 64 }, c => Single(c, Kind.Gamepad, ReadBetop)),
+        new("盖世小鸡", IsGameSir, c => Single(c, Kind.Gamepad, ReadGameSir)),
         new("索尼手柄", Gamepad.IsSony, Gamepad.ReadSony, true),
         new("任天堂手柄", Gamepad.IsNintendo, Gamepad.ReadNintendo, true),
     ];
@@ -80,18 +81,19 @@ static class Families
     // 整帧 17 字节加起来必须是 0x55
     static bool CompxOk(byte[] b, byte command) => b[0] == 0x08 && b[1] == command && Sum(b) == 0x55;
 
-    internal static async Task<Reading?> ReadEvision(Stream device)
+    /// <summary>atk = 320F 的键盘（ATK、VGN、VXE 等），先用 ATK 驱动的问法，不答再用 VGN 的。它们答得慢，多等一会儿。</summary>
+    internal static async Task<Reading?> ReadEvision(Stream device, bool atk = false)
     {
         var request = new byte[64];
         (request[0], request[3], request[4]) = (0x04, 0x1A, 0x06);
-        for (int i = 0; i < 2; i++)
-            if (await Hid.Ask(device, request, 500, ParseEvision) is { } reading) return reading;
-        return null;
+        var first = (byte[])request.Clone();
+        if (atk) (first[1], first[4]) = (0x01, 0);
+        return await Hid.Ask(device, first, atk ? 1000 : 500, ParseEvision) ?? await Hid.Ask(device, request, atk ? 1500 : 500, ParseEvision);
     }
 
     // 04 xx xx 1A .. <电量> <充电>；0 和 FF 是接收器在替睡着的设备回话
     static Reading? ParseEvision(byte[] b) =>
-        b[0] == 0x04 && b[3] == 0x1A && b[8] is > 0 and <= 100 ? new Reading(b[8], b[9] switch { 0 => false, 1 => true, _ => null }) : null;
+        b[0] == 0x04 && b[3] == 0x1A && b[8] is > 0 and <= 100 ? new Reading(b[8], b[9] switch { 0 => false, 1 or 2 => true, _ => null }) : null;
 
     internal static async Task<Reading?> ReadBetop(Stream device)
     {
@@ -105,6 +107,23 @@ static class Families
     // 02 15 <电量> xx <低 4 位 = 充电>
     static Reading? ParseBetop(byte[] b) =>
         b[0] == 0x02 && b[1] == 0x15 && b[2] is > 0 and <= 100 ? new Reading(b[2], (b[4] & 15) switch { 0 => false, 1 => true, _ => null }) : null;
+
+    // 风行者 2 和 G7 Pro 8K 各版本。0575 是风行者 2 插线，也是好几款没连上手柄的空接收器，名字里有 Cyclone 才算
+    static bool IsGameSir(HidCollection c) => c is { Vid: 0x3537, UsagePage: 0xFFF0, Usage: 0x40, InputLength: 64, OutputLength: 64 }
+        && (c.Pid is 0x100B or 0x10B7 or 0x10B9 or >= 0x10C5 and <= 0x10CE or 0x10FD or 0x10FE || c.Pid == 0x0575 && c.Product.Contains("cyclone", StringComparison.OrdinalIgnoreCase));
+
+    internal static async Task<Reading?> ReadGameSir(Stream device)
+    {
+        // 读当前配置，官方软件打开时也发这条；手柄随后会报一次状态，里面带电量
+        var request = new byte[64];
+        (request[0], request[1]) = (0x0F, 0x0B);
+        for (int i = 0; i < 2; i++)
+            if (await Hid.Ask(device, request, 600, ParseGameSir) is { } reading) return reading;
+        return null;
+    }
+
+    // 12 .. [35] 最低位 = 充电 [36] 电量；刚开始会先来几帧全 0 的
+    static Reading? ParseGameSir(byte[] b) => b[0] == 0x12 && b[36] is > 0 and <= 100 ? new Reading(b[36], (b[35] & 1) != 0) : null;
 
     static byte Sum(ReadOnlySpan<byte> bytes)
     {
@@ -199,7 +218,8 @@ static class Families
     // ---- 名字 ----
 
     static readonly Dictionary<(ushort, ushort), string> names = new() { [(0x258A, 0x024F)] = "VGN V98 Pro V3", [(0x260D, 0x1175)] = "达尔优 A950 Air", [(0x260D, 0x1262)] = "达尔优 A950 Air",
-        [(0x20BC, 0x518A)] = "北通鲲鹏 70", [(0x20BC, 0x518B)] = "北通鲲鹏 70", [(0x20BC, 0x518C)] = "北通鲲鹏 70", [(0x20BC, 0x518D)] = "北通鲲鹏 70" };
+        [(0x20BC, 0x518A)] = "北通鲲鹏 70", [(0x20BC, 0x518B)] = "北通鲲鹏 70", [(0x20BC, 0x518C)] = "北通鲲鹏 70", [(0x20BC, 0x518D)] = "北通鲲鹏 70",
+        [(0x3537, 0x0575)] = "盖世小鸡风行者 2", [(0x3537, 0x100B)] = "盖世小鸡风行者 2" };
 
     static Found Name(HidCollection c, Kind usual, Reading reading)
     {

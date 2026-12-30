@@ -59,6 +59,27 @@ static class Updater
         try { using var p = Process.GetProcessById(pid); p.WaitForExit(15_000); } catch (ArgumentException) { }
     }
 
+    /// <summary>结束正在跑的旧版 Mousey，返回它的路径。没有比自己旧的，或者结束不了，返回 null。</summary>
+    public static string? StopOlder()
+    {
+        string? stopped = null;
+        foreach (var p in Process.GetProcesses())
+            using (p)
+                try
+                {
+                    // 下载的文件可能被改名，先按名字粗筛，再看文件里写的产品名和版本
+                    if (p.Id == Environment.ProcessId || !p.ProcessName.Contains("Mousey", StringComparison.OrdinalIgnoreCase) || p.MainModule?.FileName is not { } path) continue;
+                    var info = FileVersionInfo.GetVersionInfo(path);
+                    if (!Older(info.ProductName, info.FileVersion, Current)) continue;
+                    p.Kill(); // 它没有窗口可关，也不存数据
+                    if (p.WaitForExit(5000)) stopped = path;
+                }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { } // 没权限看，或者刚好退了
+        return stopped;
+    }
+
+    internal static bool Older(string? product, string? version, Version mine) => product == "Mousey" && Version.TryParse(version, out var v) && v < mine;
+
     public static void CleanUp()
     {
         try { File.Delete(Exe + ".old"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
