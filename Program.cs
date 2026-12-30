@@ -31,7 +31,8 @@ static class Program
         using var light = strip.Render(2, 96, true);
         using var sheet = new Bitmap(dark.Width, 192);
         using var g = Graphics.FromImage(sheet);
-        g.FillRectangle(Brushes.Black, 0, 0, sheet.Width, 96);
+        using var beige = new SolidBrush(Color.FromArgb(207, 196, 182));
+        g.FillRectangle(beige, 0, 0, sheet.Width, 96);
         g.FillRectangle(Brushes.WhiteSmoke, 0, 96, sheet.Width, 96);
         g.DrawImage(dark, 0, 0);
         g.DrawImage(light, 0, 96);

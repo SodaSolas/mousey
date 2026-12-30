@@ -255,4 +255,37 @@ public class MonitorTests
         await m.Refresh(true, start.AddMinutes(60));
         Assert.Equal(before + 1, asked);
     }
+
+    // (厂商, 产品) → 当前答话的设备
+    static Monitor Several(Dictionary<(ushort Vid, ushort Pid), List<Found>> devices) => new(
+        () => devices.Keys.Select(k => new HidCollection($"{k}", k.Vid, k.Pid, 0xFF02, 2, 17, 17, 0, "")).ToList(), () => [],
+        [new("测试", _ => true, c => Task.FromResult(devices[(c[0].Vid, c[0].Pid)]))]);
+
+    static Found Mouse(int percent, bool charging = false, int slot = 0) => new(slot, "鼠标", Kind.Mouse, new(percent, charging));
+
+    [Fact]
+    public async Task 插线充电时不重复显示拔线后恢复()
+    {
+        var devices = new Dictionary<(ushort, ushort), List<Found>> { [(1, 2)] = [Mouse(50)] };
+        var m = Several(devices);
+        await m.Refresh(true, start);
+        (devices[(1, 2)], devices[(1, 3)]) = ([], [Mouse(60, true)]);
+        var item = Assert.Single(await m.Refresh(true, start.AddMinutes(1)));
+        Assert.Equal((60, true, true), (item.Percent, item.Charging, item.Awake));
+        devices.Remove((1, 3));
+        Assert.False(Assert.Single(await m.Refresh(true, start.AddMinutes(2))).Awake);
+        devices[(1, 2)] = [Mouse(61)];
+        Assert.Equal(61, Assert.Single(await m.Refresh(true, start.AddMinutes(3))).Percent);
+    }
+
+    [Fact]
+    public async Task 别家的鼠标和同一接收器上的另一只不会被合并()
+    {
+        var devices = new Dictionary<(ushort, ushort), List<Found>> { [(1, 2)] = [Mouse(50, slot: 1), Mouse(40, slot: 2)], [(9, 2)] = [Mouse(30)] };
+        var m = Several(devices);
+        await m.Refresh(true, start);
+        devices[(1, 2)] = [Mouse(50, slot: 1)];
+        devices[(9, 2)] = [];
+        Assert.Equal([30, 40, 50], (await m.Refresh(true, start.AddMinutes(1))).Select(i => i.Percent).Order());
+    }
 }

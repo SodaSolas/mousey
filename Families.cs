@@ -135,7 +135,7 @@ static class Families
 
     // ---- 名字 ----
 
-    static readonly Dictionary<(ushort, ushort), string> names = new() { [(0x258A, 0x024F)] = "VGN V98 Pro V3", [(0x260D, 0x1175)] = "达尔优鼠标" };
+    static readonly Dictionary<(ushort, ushort), string> names = new() { [(0x258A, 0x024F)] = "VGN V98 Pro V3", [(0x260D, 0x1175)] = "达尔优 A950 Air", [(0x260D, 0x1262)] = "达尔优 A950 Air" };
 
     static Found Name(HidCollection c, Kind usual, Reading reading)
     {

@@ -31,10 +31,15 @@ class Monitor(Func<List<HidCollection>> channels, Func<List<Bluetooth.Device>> b
             source.Channels = group.Select(x => x.Channel).ToList();
             if (force || now >= source.Due) await Poll(key, source, now);
         }
-        return sources.Values.SelectMany(s => s.Items)
+        return sources.Values.SelectMany(s => s.Items.Where(i => !SameDeviceAwake(s, i)))
             .Concat(bluetooth().Where(d => d.Connected).Select(d => new Item(d.Id, d.Name, d.Kind, d.Percent, false, true, now)))
             .OrderBy(i => i.Kind).ToList();
     }
+
+    // 鼠标插线充电时会换一个 PID 从 USB 报到，接收器那边就没回应了。
+    // 同厂商、同协议、同类的另一个接口上有醒着的，睡着的这个就是它，不重复显示
+    bool SameDeviceAwake(Source source, Item item) => !item.Awake && sources.Values.Any(other => other != source
+        && other.Family == source.Family && other.Channels[0].Vid == source.Channels[0].Vid && other.Items.Any(i => i.Awake && i.Kind == item.Kind));
 
     static async Task Poll(string key, Source s, DateTime now)
     {

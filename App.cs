@@ -91,6 +91,7 @@ class App : ApplicationContext
         using var font = new Font("Segoe UI", size * (text.Length > 2 ? 0.56f : 0.8f), FontStyle.Bold, GraphicsUnit.Pixel);
         using var brush = new SolidBrush(lowest is null ? Color.Gray : Strip.ColorOf(lowest, light));
         using var format = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip };
+        if (lowest is not null && Strip.IsLow(lowest)) Win11.FillRounded(g, Strip.LowBack(lowest), new RectangleF(0, 0, size - 1, size - 1), size / 5f);
         g.DrawString(text, font, brush, new RectangleF(0, 0, size, size), format);
         return Icon.FromHandle(image.GetHicon());
     }

@@ -73,6 +73,8 @@ class Strip : Form
         return image;
     }
 
+    static readonly PointF[] bolt = [new(0.62f, 0), new(0, 0.58f), new(0.42f, 0.58f), new(0.32f, 1), new(1, 0.38f), new(0.56f, 0.38f)];
+
     int Draw(Bitmap image, float scale, bool light)
     {
         using var g = Graphics.FromImage(image);
@@ -88,23 +90,29 @@ class Strip : Form
         {
             using var brush = new SolidBrush(ColorOf(item, light));
             string glyph = Glyph(item.Kind), text = item.Percent.ToString();
+            float glyphWidth = g.MeasureString(glyph, icons, 1000, format).Width + 4 * scale, textWidth = g.MeasureString(text, digits, 1000, format).Width;
+            if (IsLow(item)) Win11.FillRounded(g, LowBack(item), new RectangleF(x - 5 * scale, middle - 11 * scale, glyphWidth + textWidth + 10 * scale, 22 * scale), 4 * scale);
             g.DrawString(glyph, icons, brush, x, middle + scale, format);
-            x += g.MeasureString(glyph, icons, 1000, format).Width + 4 * scale;
-            g.DrawString(text, digits, brush, x, middle, format);
-            x += g.MeasureString(text, digits, 1000, format).Width + 12 * scale;
+            g.DrawString(text, digits, brush, x + glyphWidth, middle, format);
+            x += glyphWidth + textWidth;
+            if (item.Charging)
+            {
+                // 自带图标里的闪电是空心的，这个尺寸看不清，自己画实心的
+                float left = x + 4 * scale, top = middle - 5.5f * scale, w = 7 * scale, h = 11 * scale;
+                g.FillPolygon(brush, bolt.Select(p => new PointF(left + p.X * w, top + p.Y * h)).ToArray());
+                x += 11 * scale;
+            }
+            x += 12 * scale;
         }
         return (int)Math.Ceiling(x - 6 * scale);
     }
 
     static string Glyph(Kind kind) => kind switch { Kind.Keyboard => "\uE765", Kind.Mouse => "\uE962", Kind.Headset => "\uE7F6", _ => "\uE772" };
 
-    public static Color ColorOf(Item item, bool light)
-    {
-        var color = item.Percent <= App.LowPercent && !item.Charging ? (light ? Color.FromArgb(196, 43, 28) : Color.FromArgb(255, 120, 110))
-            : item.Charging ? (light ? Color.FromArgb(15, 123, 15) : Color.FromArgb(108, 203, 95))
-            : light ? Color.FromArgb(28, 28, 28) : Color.White;
-        return item.Awake ? color : Color.FromArgb(120, color);
-    }
+    // 任务栏底色跟着壁纸和主题色变，彩色的字很容易糊，所以字只用黑白：充电加闪电，低电量垫红底
+    public static bool IsLow(Item item) => item.Percent <= App.LowPercent && !item.Charging;
+    public static Color LowBack(Item item) => Color.FromArgb(item.Awake ? 255 : 140, 196, 43, 28);
+    public static Color ColorOf(Item item, bool light) => Color.FromArgb(item.Awake ? 255 : 150, light && !IsLow(item) ? Color.FromArgb(28, 28, 28) : Color.White);
 
     void Push(Bitmap image, Point at)
     {
