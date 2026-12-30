@@ -11,10 +11,10 @@ class App : ApplicationContext
 
     readonly Monitor monitor = new();
     readonly NotifyIcon tray = new() { Text = "设备电量", Visible = true };
-    readonly ContextMenuStrip menu = new();
+    readonly Win11Menu menu = new();
     readonly System.Windows.Forms.Timer place = new() { Interval = 2000 }, poll = new() { Interval = 60_000 }, settle = new() { Interval = 2000 }, daily = new() { Interval = 60_000 };
     readonly HashSet<string> warned = [];
-    readonly ToolStripMenuItem updateItem = new("检查更新");
+    readonly ToolStripMenuItem updateItem = new("检查更新") { Tag = "\uE896" };
     Updater.Update? update;
     Strip strip;
     List<Item> items = [];
@@ -24,11 +24,11 @@ class App : ApplicationContext
     {
         var autoStart = new ToolStripMenuItem("开机启动");
         autoStart.Click += (_, _) => SetAutoStart(!AutoStart);
-        menu.Items.Add("立即刷新", null, (_, _) => Refresh(true));
+        menu.Items.Add("立即刷新", null, (_, _) => Refresh(true)).Tag = "\uE72C";
         menu.Items.Add(autoStart);
         if (Updater.Enabled) menu.Items.Add(updateItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出", null, (_, _) => ExitThread());
+        menu.Items.Add("退出", null, (_, _) => ExitThread()).Tag = "\uE711";
         menu.Opening += (_, _) => autoStart.Checked = AutoStart;
         updateItem.Click += async (_, _) => { if (update is null) await CheckUpdate(true); else await InstallUpdate(update); };
         // 开机一分钟后查一次，之后每天一次；自动查只改菜单文字，不弹窗
@@ -38,6 +38,7 @@ class App : ApplicationContext
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Refresh(true); };
 
         strip = NewStrip();
+        SystemEvents.UserPreferenceChanged += ThemeChanged;
         // 资源管理器重启会把归属于任务栏的窗口一起带走，发现没了就重建
         place.Tick += (_, _) => { if (strip.IsDisposed || !strip.IsHandleCreated) { strip.Dispose(); strip = NewStrip(); Show(); } else strip.Place(); };
         poll.Tick += (_, _) => Refresh(false);
@@ -65,7 +66,7 @@ class App : ApplicationContext
 
     void Show()
     {
-        string tooltip = items.Count == 0 ? "没有找到设备" : string.Join("\n", items.Select(Describe));
+        string tooltip = items.Count == 0 ? "没有找到设备" : string.Join("\n\n", items.Select(Describe));
         if (!strip.IsDisposed) strip.SetItems(items, tooltip);
         tray.Text = tooltip.Length > 127 ? tooltip[..127] : tooltip;
         var old = tray.Icon;
@@ -73,7 +74,7 @@ class App : ApplicationContext
         if (old is not null) { DestroyIcon(old.Handle); old.Dispose(); }
     }
 
-    static string Describe(Item i) => $"{i.Name}  " + (i.Percent is null ? "未读到" : $"{i.Percent}%") + (i.Charging ? "  充电中" : i is { Awake: false, ReadAt: { } at } ? $"  休眠，{at:HH:mm} 的读数" : "");
+    static string Describe(Item i) => $"{i.Name}\n" + (i.Percent is null ? "未读到" : $"{i.Percent}%") + (i.Charging ? "，充电中" : i is { Awake: false, ReadAt: { } at } ? $"，休眠（{at:HH:mm} 的读数）" : "");
 
     // 托盘图标只画最低的那个数，任务栏条被挡住时也看得到
     Icon TrayIcon()
@@ -82,7 +83,7 @@ class App : ApplicationContext
         using var image = new Bitmap(size, size);
         using var g = Graphics.FromImage(image);
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        bool light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is 1;
+        bool light = Win11.Light;
         var lowest = items.Where(i => i.Percent is not null).MinBy(i => i.Percent);
         string text = lowest?.Percent?.ToString() ?? "–";
         using var font = new Font("Segoe UI", size * (text.Length > 2 ? 0.56f : 0.8f), FontStyle.Bold, GraphicsUnit.Pixel);
@@ -134,7 +135,10 @@ class App : ApplicationContext
         else { using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true); key?.DeleteValue(RunName, false); }
     }
 
-    protected override void ExitThreadCore() { tray.Visible = false; strip.Dispose(); base.ExitThreadCore(); }
+    // 系统切换深浅色时马上重画，不等下一次刷新
+    void ThemeChanged(object sender, UserPreferenceChangedEventArgs e) { if (e.Category == UserPreferenceCategory.General) Show(); }
+
+    protected override void ExitThreadCore() { SystemEvents.UserPreferenceChanged -= ThemeChanged; tray.Visible = false; strip.Dispose(); base.ExitThreadCore(); }
 
     [DllImport("user32.dll")] static extern bool DestroyIcon(nint icon);
 }

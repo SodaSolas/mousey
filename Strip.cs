@@ -1,7 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
-using Microsoft.Win32;
 
 namespace TaskbarBattery;
 
@@ -10,9 +9,11 @@ class Strip : Form
 {
     const int WmDeviceChange = 0x219, WmMouseActivate = 0x21;
     readonly nint taskbar = FindWindowW("Shell_TrayWnd", null);
-    readonly ToolTip tip = new() { ShowAlways = true, InitialDelay = 300 };
+    readonly Flyout tip = new();
+    string tooltip = "";
+    bool hot;
     IReadOnlyList<Item> items = [];
-    (Rectangle Bounds, bool Light)? drawn;
+    (Rectangle Bounds, bool Light, bool Hot)? drawn;
     public event Action? DevicesChanged;
 
     public Strip()
@@ -34,33 +35,34 @@ class Strip : Form
         }
     }
 
-    public void SetItems(IReadOnlyList<Item> value, string tooltip)
+    public void SetItems(IReadOnlyList<Item> value, string text)
     {
         items = value;
         drawn = null;
-        if (tip.GetToolTip(this) != tooltip) tip.SetToolTip(this, tooltip);
+        tooltip = text;
         Place();
+        if (tip.Visible) ShowTip();
     }
 
     /// <summary>跟着任务栏走；位置和主题都没变就什么也不做。</summary>
     public void Place()
     {
-        if (items.Count == 0 || taskbar == 0 || !GetWindowRect(taskbar, out var bar) || FullScreenAppOnTop()) { if (Visible) Hide(); return; }
+        if (items.Count == 0 || taskbar == 0 || !GetWindowRect(taskbar, out var bar) || FullScreenAppOnTop()) { if (Visible) Hide(); tip.Hide(); return; }
         var tray = FindWindowExW(taskbar, 0, "TrayNotifyWnd", null);
         int right = tray != 0 && GetWindowRect(tray, out var t) && t.Left > bar.Left ? t.Left : bar.Right;
         float scale = GetDpiForWindow(taskbar) / 96f;
         using var probe = new Bitmap(1, 1);
         int width = Draw(probe, scale, false);
         var bounds = new Rectangle(right - width - (int)(6 * scale), bar.Top, width, bar.Bottom - bar.Top);
-        bool light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is 1;
+        bool light = Win11.Light;
         if (!Visible) Show();
         // WinForms 显示窗口时会改掉归属，所以显示之后再挂；被改掉了下一轮会补
         if (GetWindow(Handle, 4) != taskbar) SetWindowLongPtrW(Handle, -8, taskbar);
-        if (drawn == (bounds, light)) return;
+        if (drawn == (bounds, light, hot)) return;
         using var image = new Bitmap(bounds.Width, Math.Max(1, bounds.Height), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         Draw(image, scale, light);
         Push(image, bounds.Location);
-        drawn = (bounds, light);
+        drawn = (bounds, light, hot);
     }
 
     public Bitmap Render(float scale, int height, bool light)
@@ -77,6 +79,7 @@ class Strip : Form
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.FromArgb(1, 128, 128, 128)); // 几乎全透明，但鼠标点得到
+        if (hot) Win11.FillRounded(g, light ? Color.FromArgb(150, 255, 255, 255) : Color.FromArgb(28, 255, 255, 255), new RectangleF(0, 4 * scale, image.Width - 1, image.Height - 8 * scale), 4 * scale);
         using var icons = new Font("Segoe Fluent Icons", 14 * scale, GraphicsUnit.Pixel);
         using var digits = new Font("Segoe UI Variable Text", 13 * scale, FontStyle.Regular, GraphicsUnit.Pixel);
         using var format = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
@@ -124,6 +127,15 @@ class Strip : Form
         if (new string(name, 0, n) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "XamlExplorerHostIslandWindow" or "Windows.UI.Core.CoreWindow") return false;
         return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom).Contains(Screen.PrimaryScreen!.Bounds) && (GetWindowLongW(window, -16) & 0xC00000) != 0xC00000;
     }
+
+    // 位置用 drawn 里的：UpdateLayeredWindow 移动窗口不会更新 WinForms 的 Bounds
+    void ShowTip() { if (drawn is { } d) tip.Popup(tooltip, d.Bounds, GetDpiForWindow(taskbar) / 96f); }
+    void SetHot(bool value) { hot = value; if (Visible) Place(); }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetHot(true); }
+    protected override void OnMouseHover(EventArgs e) { base.OnMouseHover(e); SetHot(true); ShowTip(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); SetHot(false); tip.Hide(); }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); tip.Hide(); }
 
     protected override void WndProc(ref Message m)
     {
