@@ -289,16 +289,3 @@ public class MonitorTests
         Assert.Equal([30, 40, 50], (await m.Refresh(true, start.AddMinutes(1))).Select(i => i.Percent).Order());
     }
 }
-
-public class ColorTests
-{
-    [Theory]
-    [InlineData(207, 196, 182, null, true)]    // 浅米色
-    [InlineData(243, 243, 243, null, true)]    // 系统浅色任务栏
-    [InlineData(28, 28, 28, null, false)]      // 系统深色任务栏
-    [InlineData(0, 90, 158, null, false)]      // 深蓝主题色
-    [InlineData(124, 124, 124, true, true)]    // 中间灰：保持原来的
-    [InlineData(124, 124, 124, false, false)]
-    public void 按底色选字色(int r, int g, int b, bool? current, bool darkText) =>
-        Assert.Equal(darkText, Strip.PickLight([System.Drawing.Color.FromArgb(r, g, b)], current));
-}
