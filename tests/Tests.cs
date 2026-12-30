@@ -246,15 +246,12 @@ public class MonitorTests
     }
 
     [Fact]
-    public async Task 从不答话的越问越少但手动刷新马上问()
+    public async Task 启动时睡着的设备睡再久醒来也在一分钟内显示()
     {
-        reply = null;
-        var m = Make();
+        (var m, reply) = (Make(), null);
         for (int i = 0; i < 60; i++) Assert.Empty(await m.Refresh(false, start.AddMinutes(i)));
-        Assert.InRange(asked, 6, 12);
-        int before = asked;
-        await m.Refresh(true, start.AddMinutes(60));
-        Assert.Equal(before + 1, asked);
+        reply = new Reading(60, false);
+        Assert.Equal(60, Assert.Single(await m.Refresh(false, start.AddMinutes(60))).Percent);
     }
 
     // (厂商, 产品) → 当前答话的设备

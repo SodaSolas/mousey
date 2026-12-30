@@ -8,8 +8,8 @@ record Item(string Id, string Name, Kind Kind, int Percent, bool Charging, bool 
     public string Full => Level is null ? $"{Percent}%" : $"电量{Level}";
 }
 
-/// <summary>轮询。蓝牙每分钟看一眼系统里的值；接收器读到过就 5 分钟问一次，睡了就 1 分钟再试。
-/// 从来没答过话的多半不是这一族，越问越少，最多 10 分钟一次。</summary>
+/// <summary>轮询。蓝牙每分钟看一眼系统里的值；接收器读到过就 5 分钟问一次，睡了或者还没答过话就 1 分钟再试。
+/// 没答过话的也不能拖长：开机时设备可能正睡着，拖长了醒来就迟迟不显示。</summary>
 class Monitor(Func<List<HidCollection>> channels, Func<List<Bluetooth.Device>> bluetooth, IReadOnlyList<Family> families)
 {
     public class Source
@@ -18,7 +18,6 @@ class Monitor(Func<List<HidCollection>> channels, Func<List<Bluetooth.Device>> b
         public required Family Family;
         public required List<HidCollection> Channels;
         public List<Item> Items = [];
-        public int Misses;
         public DateTime Due;
         public string? Error;
     }
@@ -62,8 +61,7 @@ class Monitor(Func<List<HidCollection>> channels, Func<List<Bluetooth.Device>> b
 
         var fresh = found.Select(f => new Item($"{key}#{f.Slot}", f.Name, f.Kind, f.Reading.Percent, f.Reading.Charging == true, true, now, f.Reading.Level)).ToList();
         s.Items = [.. fresh, .. s.Items.Where(old => fresh.All(f => f.Id != old.Id)).Select(old => old with { Awake = false, Charging = false })];
-        s.Misses = s.Items.Count > 0 ? 0 : s.Misses + 1;
-        int minutes = s.Items.Count == 0 ? Math.Min(10, 1 << Math.Clamp(s.Misses - 3, 0, 4)) : s.Items.All(i => i.Awake) ? 5 : 1;
+        int minutes = s.Items.Count > 0 && s.Items.All(i => i.Awake) ? 5 : 1;
         s.Due = now.AddMinutes(minutes).AddSeconds(-5); // 定时器一分钟一跳，留点余量免得差几毫秒错过一轮
     }
 
