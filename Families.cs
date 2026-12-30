@@ -24,6 +24,10 @@ static class Families
         new("BY", c => c is { UsagePage: 0xFF02, Usage: 2, InputLength: 20, OutputLength: 20 }, c => Single(c, Kind.Keyboard, ReadBy)),
         new("罗技 HID++", Hidpp.Match, Hidpp.Read),
         new("雷蛇", c => c is { Vid: 0x1532, FeatureLength: 91 }, ReadRazer),
+        new("Evision", c => c is { UsagePage: 0xFF1C, Usage: 0x92, InputLength: 64, OutputLength: 64 }, c => Single(c, Kind.Keyboard, ReadEvision)),
+        new("LAMZU", c => c is { Vid: 0x37B0 or 0x373E, UsagePage: 0xFFFF, Usage: 0, FeatureLength: 65 }, ReadLamzu),
+        // 只认 20BC。手柄一关机，接收器就换成 20DD 报到，通道一模一样，但那也是它刷固件用的身份，绝不能写
+        new("北通", c => c is { Vid: 0x20BC, Pid: >= 0x518A and <= 0x518D, UsagePage: 0x00FF, Usage: 3, InputLength: 64, OutputLength: 64 }, c => Single(c, Kind.Gamepad, ReadBetop)),
         new("索尼手柄", Gamepad.IsSony, Gamepad.ReadSony, true),
         new("任天堂手柄", Gamepad.IsNintendo, Gamepad.ReadNintendo, true),
     ];
@@ -75,6 +79,32 @@ static class Families
 
     // 整帧 17 字节加起来必须是 0x55
     static bool CompxOk(byte[] b, byte command) => b[0] == 0x08 && b[1] == command && Sum(b) == 0x55;
+
+    internal static async Task<Reading?> ReadEvision(Stream device)
+    {
+        var request = new byte[64];
+        (request[0], request[3], request[4]) = (0x04, 0x1A, 0x06);
+        for (int i = 0; i < 2; i++)
+            if (await Hid.Ask(device, request, 500, ParseEvision) is { } reading) return reading;
+        return null;
+    }
+
+    // 04 xx xx 1A .. <电量> <充电>；0 和 FF 是接收器在替睡着的设备回话
+    static Reading? ParseEvision(byte[] b) =>
+        b[0] == 0x04 && b[3] == 0x1A && b[8] is > 0 and <= 100 ? new Reading(b[8], b[9] switch { 0 => false, 1 => true, _ => null }) : null;
+
+    internal static async Task<Reading?> ReadBetop(Stream device)
+    {
+        var request = new byte[64];
+        (request[0], request[1]) = (0x02, 0x15);
+        for (int i = 0; i < 2; i++)
+            if (await Hid.Ask(device, request, 500, ParseBetop) is { } reading) return reading;
+        return null;
+    }
+
+    // 02 15 <电量> xx <低 4 位 = 充电>
+    static Reading? ParseBetop(byte[] b) =>
+        b[0] == 0x02 && b[1] == 0x15 && b[2] is > 0 and <= 100 ? new Reading(b[2], (b[4] & 15) switch { 0 => false, 1 => true, _ => null }) : null;
 
     static byte Sum(ReadOnlySpan<byte> bytes)
     {
@@ -136,9 +166,40 @@ static class Families
         return x;
     }
 
+    // ---- LAMZU：64 字节特性报告 ----
+
+    static async Task<List<Found>> ReadLamzu(IReadOnlyList<HidCollection> channels)
+    {
+        foreach (var c in channels)
+        {
+            using var pipe = new Hid.FeaturePipe(c);
+            if (await LamzuExchange(pipe) is { } reading) return [Name(c, Kind.Mouse, reading)];
+        }
+        return [];
+    }
+
+    internal static async Task<Reading?> LamzuExchange(IFeaturePipe pipe)
+    {
+        // [报告号 0] 状态 保留 对象（2 = 鼠标） 长度 页 命令 充电 电量
+        var request = new byte[65];
+        (request[3], request[4], request[6]) = (0x02, 0x02, 0x83);
+        if (!pipe.Set(request)) return null;
+        for (int i = 0; i < 6; i++)
+        {
+            await Task.Delay(50);
+            var b = new byte[65];
+            if (!pipe.Get(b)) return null;
+            if (b[1] is 0 or 0xA0 or 0xA3) continue; // 还没处理完
+            return b[1] == 0xA1 && b[3] == 0x02 && b[5] == 0 && b[6] == 0x83 && b[8] is > 0 and <= 100
+                ? new(b[8], b[7] switch { 0 => false, 1 or 2 => true, _ => null }) : null;
+        }
+        return null;
+    }
+
     // ---- 名字 ----
 
-    static readonly Dictionary<(ushort, ushort), string> names = new() { [(0x258A, 0x024F)] = "VGN V98 Pro V3", [(0x260D, 0x1175)] = "达尔优 A950 Air", [(0x260D, 0x1262)] = "达尔优 A950 Air" };
+    static readonly Dictionary<(ushort, ushort), string> names = new() { [(0x258A, 0x024F)] = "VGN V98 Pro V3", [(0x260D, 0x1175)] = "达尔优 A950 Air", [(0x260D, 0x1262)] = "达尔优 A950 Air",
+        [(0x20BC, 0x518A)] = "北通鲲鹏 70", [(0x20BC, 0x518B)] = "北通鲲鹏 70", [(0x20BC, 0x518C)] = "北通鲲鹏 70", [(0x20BC, 0x518D)] = "北通鲲鹏 70" };
 
     static Found Name(HidCollection c, Kind usual, Reading reading)
     {
@@ -155,7 +216,7 @@ static class Families
     /// <summary>接收器报的名字去掉「2.4G Dongle」这类词；去完没剩什么就用类别名。</summary>
     internal static string CleanName(string product, Kind kind)
     {
-        string name = Regex.Replace(product, @"\b(2\.4\s*G(Hz)?|wireless|dongle|receiver|usb|\d+K)\b", " ", RegexOptions.IgnoreCase);
+        string name = Regex.Replace(product, @"\b(2\.4\s*G(Hz)?|wireless|dongle|receiver|usb|\d+K|mechanical keyboard)\b", " ", RegexOptions.IgnoreCase);
         name = Regex.Replace(name, @"\s+", " ").Trim(' ', '-', '_');
         return name.Length > 1 && !Regex.IsMatch(name, "^(gaming )?(mouse|keyboard|device)$", RegexOptions.IgnoreCase) ? name
             : kind switch { Kind.Keyboard => "无线键盘", Kind.Mouse => "无线鼠标", Kind.Headset => "无线耳机", Kind.Gamepad => "无线手柄", _ => "无线设备" };

@@ -94,6 +94,86 @@ public class ByTests
     }
 }
 
+public class EvisionTests
+{
+    // IQUNIX ZX75（05AC:024F）实机回包，充电中
+    static readonly byte[] real = [.. Convert.FromHexString("0400001A060000006401"), .. new byte[54]];
+    static byte[] With(byte percent, byte charging) { var b = (byte[])real.Clone(); (b[8], b[9]) = (percent, charging); return b; }
+
+    [Fact]
+    public async Task 实机帧()
+    {
+        var d = new FakeDevice(_ => [real]);
+        Assert.Equal(new Reading(100, true), await Families.ReadEvision(d));
+        Assert.Equal("0400001A06", Convert.ToHexString(Assert.Single(d.Sent)[..5]));
+    }
+
+    [Fact]
+    public async Task 请求回显和睡着的回话都不算()
+    {
+        Assert.Null(await Families.ReadEvision(new FakeDevice(r => [r, With(0xFF, 0)])));
+        Assert.Equal(new Reading(42, false), await Families.ReadEvision(new FakeDevice(r => [r, With(42, 0)])));
+    }
+}
+
+public class BetopTests
+{
+    // 公开资料里 KP70C2 的实录，没在充电
+    static readonly byte[] real = [.. Convert.FromHexString("02155B0050010050010200FFFF0BE8E7"), .. new byte[48]];
+
+    [Fact]
+    public async Task 实录帧()
+    {
+        var d = new FakeDevice(_ => [real]);
+        Assert.Equal(new Reading(91, false), await Families.ReadBetop(d));
+        Assert.Equal([0x02, 0x15, 0, 0], Assert.Single(d.Sent)[..4]);
+    }
+
+    [Fact]
+    public async Task 充电看低四位而别的报告不算()
+    {
+        var charging = (byte[])real.Clone(); charging[4] = 0x51;
+        var key = (byte[])real.Clone(); key[1] = 0x25;
+        Assert.Equal(new Reading(91, true), await Families.ReadBetop(new FakeDevice(_ => [key, charging])));
+        Assert.Null(await Families.ReadBetop(new FakeDevice(r => [r, key])));
+    }
+}
+
+public class LamzuTests
+{
+    class Pipe(params byte[][] replies) : IFeaturePipe
+    {
+        int next;
+        public byte[]? Sent;
+        public bool Set(byte[] r) { Sent = r; return true; }
+        public bool Get(byte[] r) { replies[Math.Min(next++, replies.Length - 1)].CopyTo(r, 0); return true; }
+    }
+
+    // LAMZU Crystal V2 8K 接收器（37B0:0054）实机回包，没在充电
+    static byte[] Reply(byte status = 0xA1, byte charging = 0, byte percent = 100, byte command = 0x83) => [0, status, 0, 2, 2, 0, command, charging, percent];
+
+    [Fact]
+    public async Task 实机帧()
+    {
+        var pipe = new Pipe(Reply());
+        Assert.Equal(new Reading(100, false), await Families.LamzuExchange(pipe));
+        Assert.Equal("00000002020083", Convert.ToHexString(pipe.Sent![..7]));
+        Assert.Equal(65, pipe.Sent!.Length);
+    }
+
+    [Fact]
+    public async Task 忙就再等一下() =>
+        Assert.Equal(new Reading(55, true), await Families.LamzuExchange(new Pipe(Reply(0), Reply(0xA0), Reply(0xA3), Reply(charging: 1, percent: 55))));
+
+    [Fact]
+    public async Task 不支持或答非所问或电量为零都不算()
+    {
+        Assert.Null(await Families.LamzuExchange(new Pipe(Reply(0xA2))));
+        Assert.Null(await Families.LamzuExchange(new Pipe(Reply(command: 0x81))));
+        Assert.Null(await Families.LamzuExchange(new Pipe(Reply(percent: 0))));
+    }
+}
+
 public class RazerTests
 {
     class Pipe(byte id, byte level, byte status = 2, bool breakCrc = false) : IFeaturePipe
@@ -202,6 +282,11 @@ public class MatchTests
         Assert.Equal("BY", Family(0x258A, 0x024F, 0xFF02, 2, 20, 20));
         Assert.Equal("罗技 HID++", Family(0x046D, 0xC547, 0xFF00, 2, 20, 20));
         Assert.Equal("雷蛇", Family(0x1532, 0x00B7, 1, 2, 8, 0, 91));
+        Assert.Equal("Evision", Family(0x05AC, 0x024F, 0xFF1C, 0x92, 64, 64));
+        Assert.Equal("LAMZU", Family(0x37B0, 0x0054, 0xFFFF, 0, 0, 0, 65));
+        Assert.Equal("北通", Family(0x20BC, 0x518D, 0x00FF, 3, 64, 64));
+        Assert.Null(Family(0x20DD, 0x518D, 0x00FF, 3, 64, 64));  // 北通手柄关机后的接收器，不能写
+        Assert.Null(Family(0x10D6, 0x4801, 0xFF90, 1, 64, 64));  // K02BS 接收器，没有已知的电量协议
         Assert.Null(Family(0x3554, 0xF58A, 0xFF02, 2, 17, 0));   // 没有输出报告
         Assert.Null(Family(0x3554, 0xF58A, 0xFF02, 2, 64, 64));  // 长度不对
         Assert.Null(Family(0x046D, 0x0825, 0xFF00, 2, 20, 20));  // 罗技摄像头
@@ -214,6 +299,8 @@ public class MatchTests
     [InlineData("2.4G Wireless Receiver", "无线鼠标")]
     [InlineData("Razer Viper V3 Pro", "Razer Viper V3 Pro")]
     [InlineData("USB Gaming Mouse", "无线鼠标")]
+    [InlineData("LAMZU Crystal V2 8K Dongle", "LAMZU Crystal V2")]
+    [InlineData("IQUNIX ZX75 Mechanical Keyboard", "IQUNIX ZX75")]
     [InlineData("", "无线鼠标")]
     public void 接收器名字清理(string product, string name) => Assert.Equal(name, Families.CleanName(product, Kind.Mouse));
 }
