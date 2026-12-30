@@ -75,6 +75,40 @@ class Strip : Form
 
     static readonly PointF[] bolt = [new(0.62f, 0), new(0, 0.58f), new(0.42f, 0.58f), new(0.32f, 1), new(1, 0.38f), new(0.56f, 0.38f)];
 
+    // 系统字体里的手柄是个没握把的胶囊，自己画一个。原点在图标中心，单位是 100% 缩放下的一像素，细节对着像素格放，小尺寸才不糊
+    static readonly GraphicsPath padBody = PadBody(), padKeys = PadKeys();
+
+    static GraphicsPath PadBody()
+    {
+        PointF[] right = [new(3.6f, -4.5f), new(5, -4.5f), new(5.7f, -3.6f), new(6, -2.3f), new(6.5f, -0.2f), new(7, 1.6f), new(7, 3), new(7, 4.2f), new(6.3f, 4.9f), new(5.4f, 4.9f), new(4.5f, 4.9f), new(4.1f, 4.3f), new(3.6f, 3.5f), new(3.1f, 2.6f), new(2.7f, 2), new(1.8f, 2)];
+        var path = new GraphicsPath();
+        path.AddBeziers(right);
+        path.AddBeziers(right.Reverse().Select(p => new PointF(-p.X, p.Y)).ToArray()); // 左右对称，中间的直线自动连上
+        path.CloseFigure();
+        return path;
+    }
+
+    static GraphicsPath PadKeys()
+    {
+        var path = new GraphicsPath();
+        path.AddPolygon(new PointF[] { new(-4, -3), new(-3, -3), new(-3, -2), new(-2, -2), new(-2, -1), new(-3, -1), new(-3, 0), new(-4, 0), new(-4, -1), new(-5, -1), new(-5, -2), new(-4, -2) });
+        path.AddEllipse(3.68f, -3.22f, 1.44f, 1.44f);
+        path.AddEllipse(1.78f, -1.32f, 1.44f, 1.44f);
+        return path;
+    }
+
+    static void DrawPad(Graphics g, Brush brush, float x, float middle, float scale)
+    {
+        var state = g.Save();
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.TranslateTransform(MathF.Round(x + 7 * scale), MathF.Round(middle));
+        g.ScaleTransform(scale, scale);
+        using var pen = new Pen(brush, 1);
+        g.DrawPath(pen, padBody);
+        g.FillPath(brush, padKeys);
+        g.Restore(state);
+    }
+
     int Draw(Bitmap image, float scale, bool light)
     {
         using var g = Graphics.FromImage(image);
@@ -91,9 +125,10 @@ class Strip : Form
         {
             using var brush = new SolidBrush(ColorOf(item, light));
             string glyph = Glyph(item.Kind), text = item.Text;
-            float glyphWidth = g.MeasureString(glyph, icons, 1000, format).Width + 4 * scale, textWidth = g.MeasureString(text, item.Level is null ? digits : words, 1000, format).Width;
+            float glyphWidth = (item.Kind == Kind.Gamepad ? 14 * scale : g.MeasureString(glyph, icons, 1000, format).Width) + 4 * scale, textWidth = g.MeasureString(text, item.Level is null ? digits : words, 1000, format).Width;
             if (IsLow(item)) Win11.FillRounded(g, LowBack(item), new RectangleF(x - 5 * scale, middle - 11 * scale, glyphWidth + textWidth + 10 * scale, 22 * scale), 4 * scale);
-            g.DrawString(glyph, icons, brush, x, middle + scale, format);
+            if (item.Kind == Kind.Gamepad) DrawPad(g, brush, x, middle, scale);
+            else g.DrawString(glyph, icons, brush, x, middle + scale, format);
             g.DrawString(text, item.Level is null ? digits : words, brush, x + glyphWidth, middle, format);
             x += glyphWidth + textWidth;
             if (item.Charging)
@@ -108,7 +143,7 @@ class Strip : Form
         return (int)Math.Ceiling(x - 6 * scale);
     }
 
-    static string Glyph(Kind kind) => kind switch { Kind.Keyboard => "\uE765", Kind.Mouse => "\uE962", Kind.Headset => "\uE7F6", Kind.Gamepad => "\uE7FC", _ => "\uE772" };
+    static string Glyph(Kind kind) => kind switch { Kind.Keyboard => "\uE765", Kind.Mouse => "\uE962", Kind.Headset => "\uE7F6", _ => "\uE772" };
 
     // 任务栏底色跟着壁纸和主题色变，彩色的字很容易糊，所以字只用黑白：充电加闪电，低电量垫红底
     public static bool IsLow(Item item) => item.Percent <= App.LowPercent && !item.Charging;
