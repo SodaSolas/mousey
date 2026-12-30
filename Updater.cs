@@ -20,6 +20,9 @@ static class Updater
     static readonly string? asset = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "ReleaseAsset")?.Value;
     public static bool Enabled => !string.IsNullOrEmpty(asset);
 
+    /// <summary>给人看的失败原因。没有状态码的网络异常都是没连上，系统原话看不懂。</summary>
+    public static string Explain(Exception e) => e is HttpRequestException { InnerException: not null } or TaskCanceledException ? "连不上 GitHub，过会儿再试" : e.Message;
+
     /// <summary>有新版返回新版，已是最新返回 null，联网失败抛异常。</summary>
     public static async Task<Update?> Check()
     {

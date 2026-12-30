@@ -33,8 +33,8 @@ class App : ApplicationContext
         menu.Items.Add("退出", null, (_, _) => ExitThread()).Tag = "\uE711";
         menu.Opening += (_, _) => autoStart.Checked = AutoStart;
         updateItem.Click += async (_, _) => { if (update is null) await CheckUpdate(true); else await InstallUpdate(update); };
-        // 开机一分钟后查一次，之后每天一次；自动查只改菜单文字，不弹窗
-        daily.Tick += async (_, _) => { daily.Interval = 24 * 3600_000; await CheckUpdate(false); };
+        // 开机一分钟后查一次，之后每天一次，没连上就一小时后再试；自动查只改菜单文字，不弹窗
+        daily.Tick += async (_, _) => { daily.Stop(); daily.Interval = await CheckUpdate(false) ? 24 * 3600_000 : 3600_000; daily.Start(); };
         if (Updater.Enabled) daily.Start();
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Refresh(true); };
@@ -121,15 +121,16 @@ class App : ApplicationContext
         finally { busy = false; }
     }
 
-    async Task CheckUpdate(bool manual)
+    async Task<bool> CheckUpdate(bool manual)
     {
         try
         {
             update = await Updater.Check();
             updateItem.Text = update is null ? "检查更新" : $"更新到 v{update.Version}";
             if (manual) tray.ShowBalloonTip(3000, "检查更新", update is null ? $"已经是最新版 v{Updater.Current.ToString(3)}" : $"有新版 v{update.Version}，再点一次菜单就更新", ToolTipIcon.None);
+            return true;
         }
-        catch (Exception e) { if (manual) tray.ShowBalloonTip(5000, "检查更新失败", e.Message, ToolTipIcon.None); }
+        catch (Exception e) { if (manual) tray.ShowBalloonTip(5000, "检查更新失败", Updater.Explain(e), ToolTipIcon.None); return false; }
     }
 
     async Task InstallUpdate(Updater.Update target)
@@ -141,7 +142,7 @@ class App : ApplicationContext
         {
             updateItem.Enabled = true;
             updateItem.Text = $"更新到 v{target.Version}";
-            tray.ShowBalloonTip(5000, "更新失败", e.Message, ToolTipIcon.None);
+            tray.ShowBalloonTip(5000, "更新失败", Updater.Explain(e), ToolTipIcon.None);
         }
     }
 

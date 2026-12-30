@@ -54,7 +54,7 @@ class Strip : Form
         using var probe = new Bitmap(1, 1);
         int width = Draw(probe, scale, false);
         var bounds = new Rectangle(right - width - (int)(6 * scale), bar.Top, width, bar.Bottom - bar.Top);
-        bool light = Win11.Light;
+        bool light = OnLightBack(bounds);
         if (!Visible) Show();
         // WinForms 显示窗口时会改掉归属，所以显示之后再挂；被改掉了下一轮会补
         if (GetWindow(Handle, 4) != taskbar) SetWindowLongPtrW(Handle, -8, taskbar);
@@ -63,6 +63,35 @@ class Strip : Form
         Draw(image, scale, light);
         Push(image, bounds.Location);
         drawn = (bounds, light, hot);
+    }
+
+    // 任务栏可以用主题色或透出壁纸，深色模式下底色也可能很浅，所以看实际底色，不看系统深浅色。
+    // 取自己这块最上面没有字的一行像素，十秒看一次
+    bool OnLightBack(Rectangle bounds)
+    {
+        if (light is { } known && Environment.TickCount64 < sampleDue && bounds == sampled) return known;
+        try
+        {
+            using var row = new Bitmap(bounds.Width, 1);
+            using (var g = Graphics.FromImage(row)) g.CopyFromScreen(bounds.Left, bounds.Top + 2, 0, 0, row.Size);
+            light = PickLight(Enumerable.Range(0, row.Width).Select(x => row.GetPixel(x, 0)), light);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or ArgumentException) { light = Win11.Light; } // 锁屏时截不到
+        (sampleDue, sampled) = (Environment.TickCount64 + 10_000, bounds);
+        return light.Value;
+    }
+
+    bool? light;
+    long sampleDue;
+    Rectangle sampled;
+
+    /// <summary>深色字和白字哪个对比度高用哪个；差不多时保持原样，免得来回跳。</summary>
+    internal static bool PickLight(IEnumerable<Color> back, bool? current)
+    {
+        static double Linear(byte v) => v <= 10 ? v / 3294.6 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+        double luminance = back.Average(c => 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B));
+        double white = 1.05 / (luminance + 0.05), dark = (luminance + 0.05) / 0.0616;
+        return dark > white * current switch { true => 0.8, false => 1.25, null => 1 };
     }
 
     public Bitmap Render(float scale, int height, bool light)
