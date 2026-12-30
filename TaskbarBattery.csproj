@@ -16,4 +16,7 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="ReleaseAsset" Value="$(ReleaseAsset)" />
+  </ItemGroup>
 </Project>

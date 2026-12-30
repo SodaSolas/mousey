@@ -8,8 +8,16 @@ static class Program
         ApplicationConfiguration.Initialize();
         if (args is ["--probe", var file]) { File.WriteAllText(file, Probe().GetAwaiter().GetResult()); return; }
         if (args is ["--render", var png]) { Render(png); return; }
+        if (args is ["--update"])
+        {
+            if (Updater.Enabled && Updater.Check().GetAwaiter().GetResult() is { } update) Updater.Install(update).GetAwaiter().GetResult();
+            return;
+        }
+        if (args is ["--after", var pid]) Updater.WaitForOld(int.Parse(pid));
         using var single = new Mutex(true, "TaskbarBattery-single", out bool first);
-        if (first) Application.Run(new App());
+        if (!first) return;
+        Updater.CleanUp();
+        Application.Run(new App());
     }
 
     /// <summary>新设备读不出来时用：列出每个接收器的通道和读数。不含序列号和蓝牙地址。</summary>

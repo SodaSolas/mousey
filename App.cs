@@ -12,8 +12,10 @@ class App : ApplicationContext
     readonly Monitor monitor = new();
     readonly NotifyIcon tray = new() { Text = "设备电量", Visible = true };
     readonly ContextMenuStrip menu = new();
-    readonly System.Windows.Forms.Timer place = new() { Interval = 2000 }, poll = new() { Interval = 60_000 }, settle = new() { Interval = 2000 };
+    readonly System.Windows.Forms.Timer place = new() { Interval = 2000 }, poll = new() { Interval = 60_000 }, settle = new() { Interval = 2000 }, daily = new() { Interval = 60_000 };
     readonly HashSet<string> warned = [];
+    readonly ToolStripMenuItem updateItem = new("检查更新");
+    Updater.Update? update;
     Strip strip;
     List<Item> items = [];
     bool busy;
@@ -24,9 +26,14 @@ class App : ApplicationContext
         autoStart.Click += (_, _) => SetAutoStart(!AutoStart);
         menu.Items.Add("立即刷新", null, (_, _) => Refresh(true));
         menu.Items.Add(autoStart);
+        if (Updater.Enabled) menu.Items.Add(updateItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitThread());
         menu.Opening += (_, _) => autoStart.Checked = AutoStart;
+        updateItem.Click += async (_, _) => { if (update is null) await CheckUpdate(true); else await InstallUpdate(update); };
+        // 开机一分钟后查一次，之后每天一次；自动查只改菜单文字，不弹窗
+        daily.Tick += async (_, _) => { daily.Interval = 24 * 3600_000; await CheckUpdate(false); };
+        if (Updater.Enabled) daily.Start();
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Refresh(true); };
 
@@ -93,6 +100,30 @@ class App : ApplicationContext
             if (i.Charging || i.Percent > LowPercent + 5) warned.Remove(i.Id);
             else if (i is { Awake: true, Percent: <= LowPercent } && warned.Add(i.Id))
                 tray.ShowBalloonTip(5000, "该充电了", $"{i.Name} 还剩 {i.Percent}%", ToolTipIcon.None);
+        }
+    }
+
+    async Task CheckUpdate(bool manual)
+    {
+        try
+        {
+            update = await Updater.Check();
+            updateItem.Text = update is null ? "检查更新" : $"更新到 v{update.Version}";
+            if (manual) tray.ShowBalloonTip(3000, "检查更新", update is null ? $"已经是最新版 v{Updater.Current.ToString(3)}" : $"有新版 v{update.Version}，再点一次菜单就更新", ToolTipIcon.None);
+        }
+        catch (Exception e) { if (manual) tray.ShowBalloonTip(5000, "检查更新失败", e.Message, ToolTipIcon.None); }
+    }
+
+    async Task InstallUpdate(Updater.Update target)
+    {
+        updateItem.Enabled = false;
+        updateItem.Text = "正在更新…";
+        try { await Updater.Install(target); ExitThread(); }
+        catch (Exception e)
+        {
+            updateItem.Enabled = true;
+            updateItem.Text = $"更新到 v{target.Version}";
+            tray.ShowBalloonTip(5000, "更新失败", e.Message, ToolTipIcon.None);
         }
     }
 

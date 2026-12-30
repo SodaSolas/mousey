@@ -1,0 +1,100 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+
+namespace TaskbarBattery;
+
+/// <summary>从 GitHub 最新 release 更新自己。只认和当前程序同一张证书签的文件。</summary>
+static class Updater
+{
+    public record Update(Version Version, string Url);
+
+    const string Latest = "https://api.github.com/repos/SodaSolas/taskbar-battery/releases/latest";
+    static readonly string Exe = Environment.ProcessPath!;
+    static readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(5), DefaultRequestHeaders = { { "User-Agent", "TaskbarBattery" } } };
+
+    public static Version Current => Assembly.GetExecutingAssembly().GetName().Version!;
+
+    // 发布脚本把自己的文件名编进来（带不带运行时是两个文件）；平时编译的没有，也就不更新
+    static readonly string? asset = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "ReleaseAsset")?.Value;
+    public static bool Enabled => !string.IsNullOrEmpty(asset);
+
+    /// <summary>有新版返回新版，已是最新返回 null，联网失败抛异常。</summary>
+    public static async Task<Update?> Check()
+    {
+        using var json = JsonDocument.Parse(await http.GetStringAsync(Latest));
+        if (!Version.TryParse(json.RootElement.GetProperty("tag_name").GetString()!.TrimStart('v'), out var latest)) return null;
+        if (latest <= new Version(Current.Major, Current.Minor, Current.Build)) return null;
+        foreach (var a in json.RootElement.GetProperty("assets").EnumerateArray())
+            if (a.GetProperty("name").GetString() == asset) return new(latest, a.GetProperty("browser_download_url").GetString()!);
+        return null;
+    }
+
+    /// <summary>下载、验签、换掉自己并启动新版。返回后调用方应当退出。</summary>
+    public static async Task Install(Update update)
+    {
+        string fresh = Exe + ".new", old = Exe + ".old";
+        try
+        {
+            await using (var file = File.Create(fresh))
+            await using (var body = await http.GetStreamAsync(update.Url)) await body.CopyToAsync(file);
+            if (Signer(Exe) is not { } mine || Signer(fresh) != mine) throw new InvalidDataException("新版的签名对不上，没有安装");
+            // 正在运行的 exe 不能覆盖，但可以改名
+            File.Move(Exe, old, true);
+            try { File.Move(fresh, Exe); }
+            catch { File.Move(old, Exe); throw; }
+        }
+        finally { File.Delete(fresh); }
+        Process.Start(new ProcessStartInfo(Exe, ["--after", Environment.ProcessId.ToString()]))?.Dispose();
+    }
+
+    /// <summary>新版启动时：等旧进程退掉，再删掉它留下的文件。</summary>
+    public static void WaitForOld(int pid)
+    {
+        try { using var p = Process.GetProcessById(pid); p.WaitForExit(15_000); } catch (ArgumentException) { }
+    }
+
+    public static void CleanUp()
+    {
+        try { File.Delete(Exe + ".old"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>签名完好时返回签名证书的指纹；没签名、被改过都返回 null。</summary>
+    internal static string? Signer(string path)
+    {
+        // 自签证书的根不受信任是预期的，除此之外的任何错误（没签名、内容被改）都不接受
+        if (Verify(path) is not (0 or unchecked((int)0x800B0109))) return null;
+#pragma warning disable SYSLIB0057 // 没有别的托管接口能从 exe 里取签名证书
+        using var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(path));
+#pragma warning restore SYSLIB0057
+        return cert.Thumbprint;
+    }
+
+    static unsafe int Verify(string path)
+    {
+        fixed (char* name = path)
+        {
+            var file = new FileInfoData { Size = (uint)sizeof(FileInfoData), Path = name };
+            var data = new TrustData { Size = (uint)sizeof(TrustData), UiChoice = 2, UnionChoice = 1, File = &file, StateAction = 1, Flags = 0x1000 }; // 不弹窗，不联网查吊销
+            var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+            int result = WinVerifyTrust(-1, ref action, ref data);
+            data.StateAction = 2;
+            WinVerifyTrust(-1, ref action, ref data);
+            return result;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    unsafe struct FileInfoData { public uint Size; public char* Path; public nint File; public nint Subject; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    unsafe struct TrustData
+    {
+        public uint Size; public nint Policy, Sip; public uint UiChoice, Revocation, UnionChoice;
+        public FileInfoData* File; public uint StateAction; public nint State, Url; public uint Flags, UiContext; public nint Signature;
+    }
+
+    [DllImport("wintrust.dll")] static extern int WinVerifyTrust(nint window, ref Guid action, ref TrustData data);
+}

@@ -13,7 +13,7 @@ $variants = @(
 New-Item -ItemType Directory -Force $out | Out-Null
 foreach ($v in $variants) {
     $stage = Join-Path $PSScriptRoot "obj\stage-$($v.Name)"
-    dotnet publish $PSScriptRoot -c Release -o $stage -v q -nologo @($v.Args)
+    dotnet publish $PSScriptRoot -c Release -o $stage -v q -nologo "-p:ReleaseAsset=$($v.Name)" @($v.Args)
     if ($LASTEXITCODE) { throw "编译失败：$($v.Name)" }
     $exe = Join-Path $out $v.Name
     Copy-Item (Join-Path $stage 'TaskbarBattery.exe') $exe -Force
