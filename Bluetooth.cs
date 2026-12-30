@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace TaskbarBattery;
+namespace Mousey;
 
 /// <summary>读 Windows 自己存的蓝牙设备电量，不跟设备通信。只返回已连接的设备。</summary>
 static class Bluetooth

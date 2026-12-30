@@ -12,11 +12,13 @@
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <DebugType>none</DebugType>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="tests\**" />
+    <InternalsVisibleTo Include="Mousey.Tests" />
     <AssemblyMetadata Include="ReleaseAsset" Value="$(ReleaseAsset)" />
   </ItemGroup>
 </Project>

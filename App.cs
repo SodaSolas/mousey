@@ -1,15 +1,16 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
-namespace TaskbarBattery;
+namespace Mousey;
 
 /// <summary>托盘图标 + 任务栏条 + 定时器。</summary>
 class App : ApplicationContext
 {
     public const int LowPercent = 20;
-    const string RunKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", RunName = "TaskbarBattery";
+    const string RunKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run", RunName = "Mousey";
 
-    readonly Monitor monitor = new();
+    readonly Monitor monitor = new(Hid.All, Bluetooth.All, Families.All);
     readonly NotifyIcon tray = new() { Text = "设备电量", Visible = true };
     readonly Win11Menu menu = new();
     readonly System.Windows.Forms.Timer place = new() { Interval = 2000 }, poll = new() { Interval = 60_000 }, settle = new() { Interval = 2000 }, daily = new() { Interval = 60_000 };
@@ -25,6 +26,7 @@ class App : ApplicationContext
         var autoStart = new ToolStripMenuItem("开机启动");
         autoStart.Click += (_, _) => SetAutoStart(!AutoStart);
         menu.Items.Add("立即刷新", null, (_, _) => Refresh(true)).Tag = "\uE72C";
+        menu.Items.Add("导出诊断", null, async (_, _) => await ExportReport()).Tag = "\uE9D9";
         menu.Items.Add(autoStart);
         if (Updater.Enabled) menu.Items.Add(updateItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -60,7 +62,7 @@ class App : ApplicationContext
     {
         if (busy) return;
         busy = true;
-        try { items = await Task.Run(() => monitor.Refresh(force)); Show(); Warn(); }
+        try { items = await Task.Run(() => monitor.Refresh(force, DateTime.Now)); Show(); Warn(); }
         finally { busy = false; }
     }
 
@@ -74,7 +76,7 @@ class App : ApplicationContext
         if (old is not null) { DestroyIcon(old.Handle); old.Dispose(); }
     }
 
-    static string Describe(Item i) => $"{i.Name}\n" + (i.Percent is null ? "未读到" : $"{i.Percent}%") + (i.Charging ? "，充电中" : i is { Awake: false, ReadAt: { } at } ? $"，休眠（{at:HH:mm} 的读数）" : "");
+    static string Describe(Item i) => $"{i.Name}\n" + $"{i.Percent}%" + (i.Charging ? "，充电中" : i.Awake ? "" : $"，休眠（{i.ReadAt:HH:mm} 的读数）");
 
     // 托盘图标只画最低的那个数，任务栏条被挡住时也看得到
     Icon TrayIcon()
@@ -84,8 +86,8 @@ class App : ApplicationContext
         using var g = Graphics.FromImage(image);
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         bool light = Win11.Light;
-        var lowest = items.Where(i => i.Percent is not null).MinBy(i => i.Percent);
-        string text = lowest?.Percent?.ToString() ?? "–";
+        var lowest = items.MinBy(i => i.Percent);
+        string text = lowest?.Percent.ToString() ?? "–";
         using var font = new Font("Segoe UI", size * (text.Length > 2 ? 0.56f : 0.8f), FontStyle.Bold, GraphicsUnit.Pixel);
         using var brush = new SolidBrush(lowest is null ? Color.Gray : Strip.ColorOf(lowest, light));
         using var format = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip };
@@ -102,6 +104,20 @@ class App : ApplicationContext
             else if (i is { Awake: true, Percent: <= LowPercent } && warned.Add(i.Id))
                 tray.ShowBalloonTip(5000, "该充电了", $"{i.Name} 还剩 {i.Percent}%", ToolTipIcon.None);
         }
+    }
+
+    // 设备认不出来时用：重新问一遍，把结果写成文本打开
+    async Task ExportReport()
+    {
+        while (busy) await Task.Delay(100);
+        busy = true;
+        try
+        {
+            string file = Path.Combine(Path.GetTempPath(), "Mousey-诊断.txt");
+            await Task.Run(async () => { await monitor.Refresh(true, DateTime.Now); File.WriteAllText(file, monitor.Report()); });
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
+        }
+        finally { busy = false; }
     }
 
     async Task CheckUpdate(bool manual)

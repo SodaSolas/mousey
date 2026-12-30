@@ -3,16 +3,16 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 
-namespace TaskbarBattery;
+namespace Mousey;
 
 /// <summary>从 GitHub 最新 release 更新自己。只认和当前程序同一张证书签的文件。</summary>
 static class Updater
 {
     public record Update(Version Version, string Url);
 
-    const string Releases = "https://github.com/SodaSolas/taskbar-battery/releases";
+    const string Releases = "https://github.com/SodaSolas/mousey/releases";
     static readonly string Exe = Environment.ProcessPath!;
-    static readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(5), DefaultRequestHeaders = { { "User-Agent", "TaskbarBattery" } } };
+    static readonly HttpClient http = new() { Timeout = TimeSpan.FromMinutes(5), DefaultRequestHeaders = { { "User-Agent", "Mousey" } } };
 
     public static Version Current => Assembly.GetExecutingAssembly().GetName().Version!;
 

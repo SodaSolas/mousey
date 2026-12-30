@@ -3,7 +3,7 @@ using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
-namespace TaskbarBattery;
+namespace Mousey;
 
 /// <summary>跟着系统（任务栏）的深浅色走的一组颜色和小工具。</summary>
 static class Win11

@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 
-namespace TaskbarBattery;
+namespace Mousey;
 
 /// <summary>贴在任务栏托盘左边的一条：图标 + 数字。归属于任务栏窗口，所以始终在它上面，点任务栏也不会被盖住。</summary>
 class Strip : Form
@@ -87,7 +87,7 @@ class Strip : Form
         foreach (var item in items)
         {
             using var brush = new SolidBrush(ColorOf(item, light));
-            string glyph = Glyph(item.Kind), text = item.Percent?.ToString() ?? "–";
+            string glyph = Glyph(item.Kind), text = item.Percent.ToString();
             g.DrawString(glyph, icons, brush, x, middle + scale, format);
             x += g.MeasureString(glyph, icons, 1000, format).Width + 4 * scale;
             g.DrawString(text, digits, brush, x, middle, format);
@@ -96,11 +96,11 @@ class Strip : Form
         return (int)Math.Ceiling(x - 6 * scale);
     }
 
-    static string Glyph(Kind kind) => kind switch { Kind.Keyboard => "\uE765", Kind.Mouse => "\uE962", Kind.Headset => "\uE7F6", _ => "\uE702" };
+    static string Glyph(Kind kind) => kind switch { Kind.Keyboard => "\uE765", Kind.Mouse => "\uE962", Kind.Headset => "\uE7F6", _ => "\uE772" };
 
     public static Color ColorOf(Item item, bool light)
     {
-        var color = item.Percent is <= App.LowPercent && !item.Charging ? (light ? Color.FromArgb(196, 43, 28) : Color.FromArgb(255, 120, 110))
+        var color = item.Percent <= App.LowPercent && !item.Charging ? (light ? Color.FromArgb(196, 43, 28) : Color.FromArgb(255, 120, 110))
             : item.Charging ? (light ? Color.FromArgb(15, 123, 15) : Color.FromArgb(108, 203, 95))
             : light ? Color.FromArgb(28, 28, 28) : Color.White;
         return item.Awake ? color : Color.FromArgb(120, color);

@@ -1,15 +1,25 @@
-# TaskbarBattery
+# Mousey
 
-在 Windows 任务栏托盘左边显示无线设备电量。左键托盘图标或右键菜单可以立即刷新，悬停看设备名。
+在 Windows 任务栏托盘左边显示无线键盘、鼠标、耳机的电量。原名 TaskbarBattery。左键托盘图标或右键菜单可以立即刷新，悬停看设备名。
 
-| 设备 | 怎么读 | 状态 |
-|---|---|---|
-| VGN V98 Pro V3，2.4G（`258A:024F`） | HID `FF02:0002`，20 字节 | 2026-12-30 实机读出 |
-| 达尔优鼠标，2.4G（`260D:1175`） | HID `FF02:0002`，17 字节 | 2026-12-30 实机读出 |
-| 蓝牙设备 | Windows 自己存的电量，已连接才显示 | 2026-12-30 用 ROSE Ceramics U 实机读出 |
+## 认得哪些设备
 
-- 只发电量 / 在线查询，不写任何设备配置；报告长度对不上就不发。
-- 接收器读到过之后 5 分钟问一次，没读到 1 分钟再试；插拔设备时立刻重读。
+不按型号逐个登记，按「协议家族」认：HID 通道的用途码和报告长度对得上，才发那一族的只读电量查询，回包过了校验才显示。
+
+| 家族 | 通道特征 | 常见设备 | 状态 |
+|---|---|---|---|
+| Compx | `FF02:0002`，17 字节 | 达尔优、VGN / VXE、ATK 等多数国产 2.4G 鼠标 | 达尔优 `260D:1175` 实机读出 |
+| BY | `FF02:0002`，20 字节 | VGN、迈从等 2.4G 键盘 | VGN V98 Pro V3 `258A:024F` 实机读出 |
+| 罗技 HID++ | 罗技的 `FF00` / `FF43` 长短报告 | LIGHTSPEED、Unifying、Bolt 接收器和直连设备 | 只用模拟设备测过 |
+| 雷蛇 | 雷蛇的 91 字节特性报告 | 多数无线鼠标、部分键盘 | 只用模拟设备测过 |
+| 蓝牙 | 读 Windows 自己存的电量，不跟设备通信 | 系统设置里看得到电量的都行 | ROSE Ceramics U 实机读出 |
+
+做不到认识所有设备：2.4G 的电量协议没有统一标准，SteelSeries、HyperX、海盗船等都是自己的一套，还没接。
+
+**认不出来怎么办**：右键菜单「导出诊断」，把打开的文本贴到 [Issues](https://github.com/SodaSolas/mousey/issues)，写上型号。里面不含序列号和蓝牙设备名。
+
+- 不写任何设备配置。罗技摄像头被问会卡死，永远不碰。
+- 接收器读到过之后 5 分钟问一次，设备睡了 1 分钟再试；从来没回应过的越问越少，最多 10 分钟一次。插拔设备时立刻重读。
 - 变暗 = 设备休眠，显示的是上次的值；绿 = 充电；红 = 20% 及以下，会弹一次提醒。
 - 主屏有全屏程序时自动隐藏。
 - 任务栏条、提示卡片和右键菜单的颜色跟随系统深浅色。
@@ -30,11 +40,17 @@ dotnet publish -c Release -o dist
 
 ## 加新设备
 
-协议相同的在 `Receivers.cs` 的 `All` 里加一行；不同的再写一个读取函数。
+协议在上面这几族里的不用加，最多在 `Families.cs` 的 `names` 里补个好看的名字。新协议就在 `Families.All` 里加一族：通道特征加一个读取函数，再在 `tests` 里用假设备补上问答。
+
+```powershell
+dotnet test tests
+```
 
 ## 协议来源
 
 只用了公开的协议事实，代码是自己写的。
 
-- VGN：[HaloBattery](https://github.com/HeyOkay/HaloBattery) `docs/protocols.md`「VGN and iLovBee keyboard receivers」
-- 达尔优：[myfinder-device-battery](https://github.com/wushuai0802/myfinder-device-battery) `engine/families/builtin/dareu_jm_24g.json`
+- BY、雷蛇的事务号、罗技的通道和摄像头禁区：[HaloBattery](https://github.com/HeyOkay/HaloBattery) `docs/protocols.md`
+- Compx：[myfinder-device-battery](https://github.com/wushuai0802/myfinder-device-battery) `engine/families/builtin/dareu_jm_24g.json`
+- 罗技 HID++ 电量功能和电压曲线：[Solaar](https://github.com/pwr-Solaar/Solaar)
+- 雷蛇报告格式：[OpenRazer](https://github.com/openrazer/openrazer)
