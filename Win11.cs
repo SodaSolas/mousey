@@ -36,7 +36,7 @@ static class Win11
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 }
 
-/// <summary>任务栏图标上方那种提示卡片。</summary>
+/// <summary>任务栏图标旁边那种提示卡片。</summary>
 class Flyout : Form
 {
     string text = "";
@@ -57,7 +57,14 @@ class Flyout : Form
         get { var p = base.CreateParams; p.ExStyle |= 0x8000000 | 0x80 | 0x20 | 0x8; return p; } // 不抢焦点、不进 Alt+Tab、鼠标穿透、置顶
     }
 
-    /// <summary>居中放在 anchor 上方，超出屏幕就往里收。</summary>
+    /// <summary>居中放在 anchor 上方，左右超出屏幕就往里收；任务栏在屏幕顶部时上方没地方，放到下方。</summary>
+    internal static Point Beside(Rectangle anchor, Size size, Rectangle screen, int gap)
+    {
+        int left = Math.Clamp(anchor.Left + (anchor.Width - size.Width) / 2, screen.Left + gap, Math.Max(screen.Left + gap, screen.Right - size.Width - gap));
+        int above = anchor.Top - size.Height - gap;
+        return new(left, above >= screen.Top ? above : anchor.Bottom + gap);
+    }
+
     public void Popup(string content, Rectangle anchor, float dpiScale)
     {
         (text, scale) = (content, dpiScale);
@@ -66,8 +73,7 @@ class Flyout : Form
         int padX = (int)(9 * scale), padY = (int)(8 * scale), gap = (int)(12 * scale);
         var screen = Screen.FromRectangle(anchor).Bounds;
         Size = new(size.Width + padX * 2, size.Height + padY * 2);
-        int left = Math.Clamp(anchor.Left + (anchor.Width - Width) / 2, screen.Left + gap, Math.Max(screen.Left + gap, screen.Right - Width - gap));
-        Location = new(left, anchor.Top - Height - gap);
+        Location = Beside(anchor, Size, screen, gap);
         BackColor = Win11.Back;
         Win11.Round(Handle, true);
         Invalidate();

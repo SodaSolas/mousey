@@ -305,6 +305,17 @@ public class MatchTests
     public void 接收器名字清理(string product, string name) => Assert.Equal(name, Families.CleanName(product, Kind.Mouse));
 }
 
+public class FlyoutTests
+{
+    [Theory]
+    [InlineData(0, 1032, 1700, 1610, 920)]     // 任务栏在底部，放上方
+    [InlineData(0, 0, 1700, 1610, 60)]         // 在顶部，放下方
+    [InlineData(-1080, -1080, 1700, 1610, -1020)] // 顶部，屏幕的坐标是负的
+    [InlineData(0, 0, 1860, 1708, 60)]         // 靠右边，往里收
+    public void 提示卡片始终在屏幕里(int screenTop, int barTop, int barLeft, int left, int top) =>
+        Assert.Equal(new System.Drawing.Point(left, top), Flyout.Beside(new(barLeft, barTop, 20, 48), new(200, 100), new(0, screenTop, 1920, 1080), 12));
+}
+
 public class MonitorTests
 {
     readonly HidCollection receiver = new("p", 1, 2, 0xFF02, 2, 17, 17, 0, "");
