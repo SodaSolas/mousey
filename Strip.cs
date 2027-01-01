@@ -57,9 +57,12 @@ class Strip : Form
         int width = Draw(probe, scale, false);
         var bounds = new Rectangle(right - width - (int)(6 * scale), bar.Top, width, bar.Bottom - bar.Top);
         bool light = Win11.Light; // 和旁边的系统图标同一套颜色，不看实际底色
-        if (!Visible) Show();
+        bool back = !Visible;
+        if (back) Show();
         // WinForms 显示窗口时会改掉归属，所以显示之后再挂；被改掉了下一轮会补
         if (GetWindow(Handle, 4) != taskbar) SetWindowLongPtrW(Handle, -8, taskbar);
+        // 退出全屏时任务栏会重新提到最前，藏着的窗口不会跟着上来，不提一下就显示在任务栏后面了
+        if (back) SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x13); // 置顶，不动位置大小，不抢焦点
         if (drawn == (bounds, light, hot)) return;
         using var image = new Bitmap(bounds.Width, Math.Max(1, bounds.Height), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         Draw(image, scale, light);
@@ -164,8 +167,10 @@ class Strip : Form
         finally { SelectObject(memory, old); DeleteObject(bitmap); DeleteDC(memory); ReleaseDC(0, screen); }
     }
 
-    static bool FullScreenAppOnTop()
+    bool FullScreenAppOnTop()
     {
+        // 主屏有全屏程序时系统会取消任务栏的置顶，焦点移到另一块屏上也不恢复；只看焦点窗口的话，这时会盖在全屏画面上
+        if ((GetWindowLongW(taskbar, -20) & 8) == 0) return true;
         nint window = GetForegroundWindow();
         if (window == 0 || !GetWindowRect(window, out var r)) return false;
         var name = new char[64];
@@ -211,6 +216,7 @@ class Strip : Form
     [DllImport("user32.dll")] static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32.dll")] static extern nint GetWindow(nint window, uint relation);
     [DllImport("user32.dll")] static extern nint SetWindowLongPtrW(nint window, int index, nint value);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern int GetWindowLongW(nint window, int index);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
