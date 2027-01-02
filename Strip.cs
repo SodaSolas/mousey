@@ -1,5 +1,4 @@
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.Runtime.InteropServices;
 
 namespace Mousey;
@@ -90,6 +89,8 @@ class Strip : Form
         path.AddBeziers(right);
         path.AddBeziers(right.Reverse().Select(p => new PointF(-p.X, p.Y)).ToArray()); // 左右对称，中间的直线自动连上
         path.CloseFigure();
+        using var larger = new Matrix(7.5f / 7, 0, 0, 11 / 9f, 0, 0); // 和系统图标一样占 16 像素，顶边正好落在像素格上
+        path.Transform(larger);
         return path;
     }
 
@@ -106,9 +107,9 @@ class Strip : Form
     {
         var state = g.Save();
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.TranslateTransform(MathF.Round(x + 7 * scale), MathF.Round(middle));
+        g.TranslateTransform(MathF.Round(x + 8 * scale), MathF.Round(middle));
         g.ScaleTransform(scale, scale);
-        using var pen = new Pen(brush, 1);
+        using var pen = new Pen(brush, 1.1f); // 和系统图标看着一样粗
         g.DrawPath(pen, padBody);
         g.FillPath(brush, padKeys);
         g.Restore(state);
@@ -117,25 +118,21 @@ class Strip : Form
     int Draw(Bitmap image, float scale, bool light)
     {
         using var g = Graphics.FromImage(image);
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.FromArgb(1, 128, 128, 128)); // 几乎全透明，但鼠标点得到
         if (hot) Win11.FillRounded(g, light ? Color.FromArgb(150, 255, 255, 255) : Color.FromArgb(28, 255, 255, 255), new RectangleF(0, 4 * scale, image.Width - 1, image.Height - 8 * scale), 4 * scale);
-        using var icons = new Font("Segoe Fluent Icons", 14 * scale, GraphicsUnit.Pixel);
-        using var digits = new Font("Segoe UI Variable Text", 13 * scale, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var words = new Font("Microsoft YaHei UI", 12 * scale, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var format = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center };
         float x = 6 * scale, middle = image.Height / 2f;
         foreach (var item in items)
         {
             using var brush = new SolidBrush(ColorOf(item, light));
-            string glyph = Glyph(item.Kind), text = item.Text;
-            float glyphWidth = (item.Kind == Kind.Gamepad ? 14 * scale : g.MeasureString(glyph, icons, 1000, format).Width) + 4 * scale, textWidth = g.MeasureString(text, item.Level is null ? digits : words, 1000, format).Width;
-            if (IsLow(item)) Win11.FillRounded(g, LowBack(item), new RectangleF(x - 5 * scale, middle - 11 * scale, glyphWidth + textWidth + 10 * scale, 22 * scale), 4 * scale);
+            string font = item.Level is null ? "Segoe UI" : "Microsoft YaHei UI";
+            float iconWidth = 20 * scale, textWidth = SystemText.Width(item.Text, font, 12 * scale);
+            x = MathF.Round(x); // 系统图标的竖线对齐整像素才清楚
+            if (IsLow(item)) Win11.FillRounded(g, LowBack(item), new RectangleF(x - 5 * scale, middle - 11 * scale, iconWidth + textWidth + 10 * scale, 22 * scale), 4 * scale);
             if (item.Kind == Kind.Gamepad) DrawPad(g, brush, x, middle, scale);
-            else g.DrawString(glyph, icons, brush, x, middle + scale, format);
-            g.DrawString(text, item.Level is null ? digits : words, brush, x + glyphWidth, middle, format);
-            x += glyphWidth + textWidth;
+            else SystemText.Draw(g, Glyph(item.Kind), "Segoe Fluent Icons", 16 * scale, brush.Color, x, middle);
+            SystemText.Draw(g, item.Text, font, 12 * scale, brush.Color, x + iconWidth, middle);
+            x += iconWidth + textWidth;
             if (item.Charging)
             {
                 // 自带图标里的闪电是空心的，这个尺寸看不清，自己画实心的
